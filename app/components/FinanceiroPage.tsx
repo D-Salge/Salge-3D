@@ -92,7 +92,10 @@ export function FinanceiroPage({
           </div>
           <h1 className="text-3xl font-semibold tracking-[-0.03em] text-foreground sm:text-[34px]">Financeiro</h1>
         </div>
-        <Link href="/financeiro/conciliacao" className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-blue-500/10 px-4 text-xs font-medium text-info transition hover:bg-blue-500/15 sm:w-auto"><Landmark size={15} /> Conciliar banco</Link>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/financeiro/conciliacao" className="inline-flex h-10 items-center gap-2 rounded-lg bg-blue-500/10 px-4 text-xs font-medium text-info"><Landmark size={15} /> Conciliar banco</Link>
+          <Link href="/financeiro/fechamento" className="inline-flex h-10 items-center rounded-lg border border-border px-4 text-xs font-medium">Fechamento mensal</Link>
+        </div>
       </div>
 
       <ContasFinanceiras contas={contas} transferencias={transferencias} />

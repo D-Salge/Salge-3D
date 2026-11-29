@@ -8,6 +8,7 @@
  */
 
 import db from '@/lib/db'
+import { vendasFinalizadasMes } from '@/lib/fechamento-mensal.mjs'
 import { exigirPerfil, exigirSessao } from '@/lib/session'
 import { finalizarPedidoNoBanco, mensagemErroFechamento } from '@/lib/fechamento-pedido.mjs'
 import { iniciarProducaoPedidoNoBanco, mensagemErroInicioProducao } from '@/lib/inicio-producao.mjs'
@@ -265,27 +266,7 @@ export async function getDashboardStats(): Promise<DashboardStats> {
     )
     .get(TENANT_ID) as { pedidos_mes: number }
 
-  const financeiroMes = db
-    .prepare(
-      `SELECT
-         COUNT(*) AS pedidos_finalizados,
-         COALESCE(SUM(valor_total_cobrado), 0) AS faturamento_bruto,
-         COALESCE(SUM(
-           custo_filamento + custo_insumos + custo_energia +
-           valor_reserva_maquina + taxa_operacional + custo_embalagem + frete_pago + taxas_comissoes + custo_extra_real +
-           CASE WHEN atendimento_tipo = 'Estoque' THEN COALESCE(NULLIF(custo_produto_acabado_real, 0), custo_produto_acabado_estimado) ELSE 0 END
-         ), 0) AS custos_totais
-       FROM pedidos
-       WHERE tenant_id = ?
-         AND status = 'Finalizado'
-         AND orcamento_status = 'Aprovado'
-         AND strftime('%Y-%m', COALESCE(data_conclusao, data_pedido)) = strftime('%Y-%m', 'now')`
-    )
-    .get(TENANT_ID) as {
-      pedidos_finalizados: number
-      faturamento_bruto: number
-      custos_totais: number
-    }
+  const financeiroMes = vendasFinalizadasMes(db, TENANT_ID)
 
   const emProducaoRow = db
     .prepare(
