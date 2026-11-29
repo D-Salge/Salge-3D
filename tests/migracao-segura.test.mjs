@@ -37,6 +37,12 @@ function criarBancoAntigo(caminho) {
   db.exec(schema)
   applyMigrations(db)
   db.exec(`
+    DROP TRIGGER trg_pedido_congelar_custos;
+    DROP VIEW vw_pedidos_custeados;
+    DROP VIEW vw_custo_producao_pedido;
+    DROP VIEW vw_custo_filamentos_pedido;
+    DROP TABLE pedido_custos_fechamento;
+    DROP TABLE pedido_filamentos_fechamento;
     DROP TABLE impressoras_bambu_vinculos;
     DROP TABLE impressoras_bambu;
     DROP TRIGGER trg_ordens_producao_estoque_atualizado_em;
@@ -88,12 +94,18 @@ function executarProcesso(script, argumentos, ambiente = {}) {
 test('cria e valida backup pré-migração com dados ainda presentes no WAL', (t) => {
   const { pasta, caminhoBanco } = temporario(t)
   const escritor = criarBancoAntigo(caminhoBanco)
+  const cliente = escritor.prepare("INSERT INTO clientes (tenant_id, usuario_id, nome) VALUES (1, 1, 'Cliente histórico')").run().lastInsertRowid
+  const pedido = escritor.prepare(`INSERT INTO pedidos
+    (tenant_id, usuario_id, cliente_id, nome_da_peca, tempo_impressao_horas, valor_total_cobrado, status, custo_filamento, taxa_operacional)
+    VALUES (1, 1, ?, 'Peça histórica', 2, 100, 'Finalizado', 10, 18)`).run(cliente).lastInsertRowid
   assert.ok(existsSync(`${caminhoBanco}-wal`))
 
   const migrador = abrirBanco(caminhoBanco)
   try {
     const resultado = aplicarMigracoesComBackup(migrador, { caminhoBanco })
     assert.equal(resultado.aplicadas, migrations.length - 27)
+    assert.deepEqual(migrador.prepare('SELECT custo_congelado_em, custo_gerencial FROM vw_pedidos_custeados WHERE id = ?').get(pedido),
+      { custo_congelado_em: null, custo_gerencial: 28 })
     assert.ok(resultado.backup?.startsWith(path.join(pasta, 'dados', 'backups')))
     assert.ok(existsSync(resultado.backup))
     assert.equal(existeTabela(migrador, 'extrato_conciliacoes'), true)

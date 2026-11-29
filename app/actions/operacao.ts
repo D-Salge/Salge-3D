@@ -181,6 +181,7 @@ export interface PedidoDetalhes {
   sinal_recebido: number
   saldo_pendente: number
   custo_real: number
+  custo_congelado_em: string | null
   custo_estimado: number
   lucro_liquido: number
   margem_percentual: number
@@ -290,14 +291,10 @@ export async function getIndicadoresQualidadeImpressoras(): Promise<IndicadoresQ
       COALESCE(SUM(p.tempo_impressao_horas), 0) AS horas_previstas,
       COALESCE(SUM(COALESCE(p.tempo_real_horas, p.tempo_impressao_horas)), 0) AS horas_reais,
       COALESCE(SUM(p.custo_extra_real), 0) AS custo_extra,
-      COALESCE(SUM(
-        p.custo_filamento + p.custo_insumos + p.custo_energia + p.valor_reserva_maquina +
-        p.taxa_operacional + p.custo_embalagem + p.frete_pago + p.taxas_comissoes + p.custo_extra_real +
-        CASE WHEN p.atendimento_tipo = 'Estoque' THEN COALESCE(NULLIF(p.custo_produto_acabado_real, 0), p.custo_produto_acabado_estimado) ELSE 0 END
-      ), 0) AS custo_producao,
+      COALESCE(SUM(p.custo_gerencial), 0) AS custo_producao,
       COALESCE(SUM(p.valor_total_cobrado), 0) AS faturamento
     FROM impressoras imp
-    LEFT JOIN pedidos p ON p.impressora_id = imp.id AND p.tenant_id = imp.tenant_id
+    LEFT JOIN vw_pedidos_custeados p ON p.impressora_id = imp.id AND p.tenant_id = imp.tenant_id
       AND p.status = 'Finalizado' AND p.orcamento_status = 'Aprovado'
     WHERE imp.tenant_id = ? AND imp.ativo = 1
     GROUP BY imp.id
@@ -660,31 +657,11 @@ export async function getPedidoDetalhes(pedidoId: number): Promise<PedidoDetalhe
         p.frete_pago + p.taxas_comissoes +
         CASE WHEN p.atendimento_tipo = 'Estoque' THEN p.custo_produto_acabado_estimado ELSE 0 END
       ) AS custo_estimado,
-      (
-        COALESCE((SELECT SUM(COALESCE(pf.consumo_real_gramas, pf.peso_gasto_gramas)
-          * f.preco_rolo / f.peso_rolo_gramas)
-          FROM pedido_filamentos pf JOIN filamentos f ON f.id = pf.filamento_id
-          WHERE pf.pedido_id = p.id), 0) +
-        COALESCE((SELECT SUM(COALESCE(pi.consumo_real, pi.quantidade) * pi.custo_unitario_snap)
-          FROM pedido_insumos pi WHERE pi.pedido_id = p.id), 0) +
-        (CASE WHEN p.atendimento_tipo = 'Estoque' THEN 0 ELSE COALESCE(p.tempo_real_horas, p.tempo_impressao_horas) END) *
-          COALESCE(imp.potencia_w, t.potencia_impressora_w) / 1000 * t.tarifa_energia_kwh +
-        (CASE WHEN p.atendimento_tipo = 'Estoque' THEN 0 ELSE COALESCE(p.tempo_real_horas, p.tempo_impressao_horas) END) *
-          CASE WHEN imp.custo_hora > 0 THEN imp.custo_hora ELSE t.custo_hora_maquina END +
-        p.taxa_operacional + p.custo_embalagem + p.frete_pago +
-        CASE WHEN EXISTS (
-          SELECT 1 FROM mercado_pago_cobrancas mc
-          WHERE mc.pedido_id = p.id AND mc.taxa_valor IS NOT NULL
-            AND mc.status IN ('Aprovado', 'Reembolsado')
-        ) THEN COALESCE((
-          SELECT SUM(mc.taxa_valor) FROM mercado_pago_cobrancas mc
-          WHERE mc.pedido_id = p.id AND mc.status IN ('Aprovado', 'Reembolsado')
-        ), 0) ELSE p.taxas_comissoes END + p.custo_extra_real +
-        CASE WHEN p.atendimento_tipo = 'Estoque' THEN COALESCE(NULLIF(p.custo_produto_acabado_real, 0), p.custo_produto_acabado_estimado) ELSE 0 END
-      ) AS custo_real
-    FROM pedidos p
+      CASE WHEN p.status = 'Finalizado' THEN p.custo_gerencial ELSE
+        (SELECT filamento + insumos + energia + maquina FROM vw_custo_producao_pedido WHERE pedido_id = p.id)
+        + p.adicionais + p.taxa_efetiva END AS custo_real
+    FROM vw_pedidos_custeados p
     JOIN clientes c ON c.id = p.cliente_id
-    JOIN tenants t ON t.id = p.tenant_id
     LEFT JOIN impressoras imp ON imp.id = p.impressora_id
     WHERE p.id = ? AND p.tenant_id = ?
   `).get(pedidoId, sessao.tenantId) as (Omit<PedidoDetalhes, 'materiais' | 'plates' | 'insumos' | 'historico' | 'anexos' | 'arquivos_producao' | 'checklist' | 'perfil_tecnico' | 'desvios' | 'parcelas_receber' | 'entregas' | 'cobranca_mercado_pago' | 'link_pagamento' | 'lucro_liquido' | 'margem_percentual'> & {
@@ -693,20 +670,16 @@ export async function getPedidoDetalhes(pedidoId: number): Promise<PedidoDetalhe
   if (!pedido) return null
 
   const materiais = db.prepare(`
-    SELECT pf.id, pf.filamento_id, f.ativo AS filamento_ativo, f.material || ' ' || f.cor AS nome,
-      pf.peso_gasto_gramas, pf.consumo_real_gramas, pf.custo_calculado,
-      COALESCE(pf.consumo_real_gramas, pf.peso_gasto_gramas) * f.preco_rolo / f.peso_rolo_gramas AS custo_real_calculado
-    FROM pedido_filamentos pf
-    JOIN filamentos f ON f.id = pf.filamento_id
-    WHERE pf.pedido_id = ? ORDER BY pf.id
+    SELECT id, filamento_id, filamento_ativo, nome, peso_gasto_gramas, consumo_real_gramas, custo_calculado, custo_real_calculado
+    FROM vw_custo_filamentos_pedido WHERE pedido_id = ? ORDER BY id
   `).all(pedidoId) as PedidoMaterialDetalhe[]
   const insumos = db.prepare(`
     SELECT pi.id, pi.insumo_id, i.nome, i.unidade, pi.quantidade,
       pi.consumo_real, pi.custo_calculado,
-      COALESCE(pi.consumo_real, pi.quantidade) * pi.custo_unitario_snap AS custo_real_calculado
+      CASE WHEN ? THEN pi.custo_calculado ELSE COALESCE(pi.consumo_real, pi.quantidade) * pi.custo_unitario_snap END AS custo_real_calculado
     FROM pedido_insumos pi JOIN insumos i ON i.id = pi.insumo_id
     WHERE pi.pedido_id = ? ORDER BY pi.id
-  `).all(pedidoId) as PedidoInsumoDetalhe[]
+  `).all(Number(pedido.status === 'Finalizado' && !pedido.custo_congelado_em), pedidoId) as PedidoInsumoDetalhe[]
   const historico = db.prepare(`
     SELECT id, evento, descricao, criado_em FROM historico_pedidos
     WHERE pedido_id = ? ORDER BY criado_em DESC, id DESC

@@ -309,19 +309,10 @@ export async function getDashboardStats(): Promise<DashboardStats> {
     .get(TENANT_ID) as { total: number }
 
   const operacaoRow = db.prepare(`
-    SELECT
-      COALESCE(SUM(valor_total_cobrado - (
-        custo_filamento + custo_insumos + custo_energia + valor_reserva_maquina +
-        taxa_operacional + custo_embalagem + frete_pago + taxas_comissoes + custo_extra_real +
-        CASE WHEN atendimento_tipo = 'Estoque' THEN COALESCE(NULLIF(custo_produto_acabado_real, 0), custo_produto_acabado_estimado) ELSE 0 END
-      )), 0) AS lucro_liquido,
+    SELECT COALESCE(SUM(valor_total_cobrado - custo_gerencial), 0) AS lucro_liquido,
       COALESCE(AVG(CASE WHEN valor_total_cobrado > 0 THEN
-        ((valor_total_cobrado - (
-          custo_filamento + custo_insumos + custo_energia + valor_reserva_maquina +
-          taxa_operacional + custo_embalagem + frete_pago + taxas_comissoes + custo_extra_real +
-          CASE WHEN atendimento_tipo = 'Estoque' THEN COALESCE(NULLIF(custo_produto_acabado_real, 0), custo_produto_acabado_estimado) ELSE 0 END
-        )) / valor_total_cobrado) * 100 END), 0) AS margem_media
-    FROM pedidos
+        (valor_total_cobrado - custo_gerencial) / valor_total_cobrado * 100 END), 0) AS margem_media
+    FROM vw_pedidos_custeados
     WHERE tenant_id = ? AND status = 'Finalizado' AND orcamento_status = 'Aprovado'
       AND strftime('%Y-%m', COALESCE(data_conclusao, data_pedido)) = strftime('%Y-%m', 'now')
   `).get(TENANT_ID) as { lucro_liquido: number; margem_media: number }
@@ -445,22 +436,14 @@ export async function getPedidosRecentes(limite = 20): Promise<PedidoResumo[]> {
          imp.nome AS impressora_nome,
          p.inicio_previsto,
          p.fim_previsto,
-         p.valor_total_cobrado - (
-           p.custo_filamento + p.custo_insumos + p.custo_energia +
-           p.valor_reserva_maquina + p.taxa_operacional + p.custo_embalagem + p.frete_pago + p.taxas_comissoes + p.custo_extra_real +
-           CASE WHEN p.atendimento_tipo = 'Estoque' THEN COALESCE(NULLIF(p.custo_produto_acabado_real, 0), p.custo_produto_acabado_estimado) ELSE 0 END
-         ) AS lucro_liquido,
+         p.valor_total_cobrado - p.custo_gerencial AS lucro_liquido,
          CASE WHEN p.valor_total_cobrado > 0 THEN
-           ((p.valor_total_cobrado - (
-             p.custo_filamento + p.custo_insumos + p.custo_energia +
-             p.valor_reserva_maquina + p.taxa_operacional + p.custo_embalagem + p.frete_pago + p.taxas_comissoes + p.custo_extra_real +
-             CASE WHEN p.atendimento_tipo = 'Estoque' THEN COALESCE(NULLIF(p.custo_produto_acabado_real, 0), p.custo_produto_acabado_estimado) ELSE 0 END
-           )) / p.valor_total_cobrado) * 100 ELSE 0 END AS margem_percentual,
+           (p.valor_total_cobrado - p.custo_gerencial) / p.valor_total_cobrado * 100 ELSE 0 END AS margem_percentual,
          COALESCE(
            (SELECT SUM(r.valor) FROM recebimentos r
             WHERE r.pedido_id = p.id AND r.estornado_em IS NULL), 0
          ) AS total_recebido
-       FROM pedidos p
+       FROM vw_pedidos_custeados p
        JOIN clientes c ON c.id = p.cliente_id
        LEFT JOIN impressoras imp ON imp.id = p.impressora_id
        WHERE p.tenant_id = ?
@@ -1375,22 +1358,14 @@ export async function getPedidosKanban(): Promise<PedidoResumo[]> {
          imp.nome AS impressora_nome,
          p.inicio_previsto,
          p.fim_previsto,
-         p.valor_total_cobrado - (
-           p.custo_filamento + p.custo_insumos + p.custo_energia +
-           p.valor_reserva_maquina + p.taxa_operacional + p.custo_embalagem + p.frete_pago + p.taxas_comissoes + p.custo_extra_real +
-           CASE WHEN p.atendimento_tipo = 'Estoque' THEN COALESCE(NULLIF(p.custo_produto_acabado_real, 0), p.custo_produto_acabado_estimado) ELSE 0 END
-         ) AS lucro_liquido,
+         p.valor_total_cobrado - p.custo_gerencial AS lucro_liquido,
          CASE WHEN p.valor_total_cobrado > 0 THEN
-           ((p.valor_total_cobrado - (
-             p.custo_filamento + p.custo_insumos + p.custo_energia +
-             p.valor_reserva_maquina + p.taxa_operacional + p.custo_embalagem + p.frete_pago + p.taxas_comissoes + p.custo_extra_real +
-             CASE WHEN p.atendimento_tipo = 'Estoque' THEN COALESCE(NULLIF(p.custo_produto_acabado_real, 0), p.custo_produto_acabado_estimado) ELSE 0 END
-           )) / p.valor_total_cobrado) * 100 ELSE 0 END AS margem_percentual,
+           (p.valor_total_cobrado - p.custo_gerencial) / p.valor_total_cobrado * 100 ELSE 0 END AS margem_percentual,
          COALESCE(
            (SELECT SUM(r.valor) FROM recebimentos r
             WHERE r.pedido_id = p.id AND r.estornado_em IS NULL), 0
          ) AS total_recebido
-       FROM pedidos p
+       FROM vw_pedidos_custeados p
        JOIN clientes c ON c.id = p.cliente_id
        LEFT JOIN impressoras imp ON imp.id = p.impressora_id
        WHERE p.tenant_id = ?
