@@ -38,6 +38,7 @@ export function PedidoDetalhesPage({ pedido, impressoras, filamentos, contasDeEn
   contasDeEntrada: ContaDeEntrada[]
   mercadoPagoTeste: boolean
 }) {
+  const custoHistorico = pedido.status === 'Finalizado' && !pedido.custo_congelado_em
   const [isPending, startTransition] = useTransition()
   const router = useRouter()
   const [mensagem, setMensagem] = useState('')
@@ -186,12 +187,17 @@ export function PedidoDetalhesPage({ pedido, impressoras, filamentos, contasDeEn
       {mensagem && <div className="mb-5 rounded-xl border border-border bg-subtle p-3 text-sm text-secondary-foreground">{mensagem}</div>}
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {[['Venda', fmtBRL(pedido.valor_total_cobrado)], ['Custo real', fmtBRL(pedido.custo_real)], ['Lucro líquido', fmtBRL(pedido.lucro_liquido)], ['Margem', `${pedido.margem_percentual.toFixed(1)}%`]].map(([label, value], index) => <div key={label} className="rounded-2xl border border-border bg-card p-5"><p className="text-xs text-muted-foreground">{label}</p><p className={`mt-2 text-2xl font-semibold ${index >= 2 ? (pedido.lucro_liquido >= 0 ? 'text-accent' : 'text-destructive') : ''}`}>{value}</p></div>)}
+        {[['Venda', fmtBRL(pedido.valor_total_cobrado)], [custoHistorico ? 'Custo histórico' : 'Custo real', fmtBRL(pedido.custo_real)], ['Lucro líquido', fmtBRL(pedido.lucro_liquido)], ['Margem', `${pedido.margem_percentual.toFixed(1)}%`]].map(([label, value], index) => <div key={label} className="rounded-2xl border border-border bg-card p-5"><p className="text-xs text-muted-foreground">{label}</p><p className={`mt-2 text-2xl font-semibold ${index >= 2 ? (pedido.lucro_liquido >= 0 ? 'text-accent' : 'text-destructive') : ''}`}>{value}</p></div>)}
       </div>
 
+      {pedido.status === 'Finalizado' && <p className="mb-4 text-xs text-muted-foreground">
+        {custoHistorico
+          ? 'O custo de produção usa os valores históricos gravados no pedido.'
+          : 'Custo de produção fixado na finalização em ' + new Date(pedido.custo_congelado_em!).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) + '.'}
+      </p>}
       <div className="mb-6 grid gap-4 sm:grid-cols-3">
         <div className="rounded-2xl border border-border bg-card p-5"><p className="text-xs text-muted-foreground">Custo orçado</p><p className="mt-2 text-xl font-semibold">{fmtBRL(pedido.custo_estimado)}</p></div>
-        <div className="rounded-2xl border border-border bg-card p-5"><p className="text-xs text-muted-foreground">Custo após revisão</p><p className="mt-2 text-xl font-semibold">{fmtBRL(pedido.custo_real)}</p></div>
+        <div className="rounded-2xl border border-border bg-card p-5"><p className="text-xs text-muted-foreground">{custoHistorico ? 'Custo registrado no pedido' : 'Custo após revisão'}</p><p className="mt-2 text-xl font-semibold">{fmtBRL(pedido.custo_real)}</p></div>
         <div className="rounded-2xl border border-border bg-card p-5"><p className="text-xs text-muted-foreground">Variação do custo</p><p className={`mt-2 text-xl font-semibold ${pedido.custo_real > pedido.custo_estimado ? 'text-destructive' : 'text-success'}`}>{pedido.custo_real > pedido.custo_estimado ? '+' : ''}{fmtBRL(pedido.custo_real - pedido.custo_estimado)}</p></div>
       </div>
 

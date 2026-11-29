@@ -153,6 +153,40 @@ test('consultas de materiais, clientes, pedidos e resumo usam a empresa da sess�
   assert.equal(stats.inadimplenciaTotal, 100)
 })
 
+test('detalhe, dashboard e relatório mantêm o custo de R$ 28 e o lucro de R$ 72 após reajustes', async t => {
+  const { db, admin } = base(t)
+  const operacao = admin.carregar('app/actions/operacao.ts')
+  const pedidos = admin.carregar('app/actions/pedidos.ts')
+  const relatorios = admin.carregar('app/actions/relatorios.ts')
+  db.exec(`UPDATE pedidos SET status = 'Acabamento', taxa_operacional = 0 WHERE id = 2;
+    UPDATE tenants SET custo_hora_maquina = 8, potencia_impressora_w = 1000, tarifa_energia_kwh = 1 WHERE id = 2;
+    INSERT INTO pedido_filamentos (pedido_id, filamento_id, peso_gasto_gramas, custo_calculado) VALUES (2, 2, 50, 5);
+    INSERT INTO lotes_filamento (tenant_id, filamento_id, codigo, peso_inicial_gramas, saldo_gramas) VALUES (2, 2, 'F04', 500, 500);`)
+  const linha = db.prepare('SELECT id FROM pedido_filamentos WHERE pedido_id = 2').pluck().get()
+  const fechamento = await operacao.finalizarPedidoComRevisao({
+    pedidoId: 2, impressoraId: null, inicioPrevisto: '', fimPrevisto: '', tempoRealHoras: 2,
+    custoExtraReal: 0, falhasImpressao: 0, materiais: [{ id: linha, consumoReal: 100 }], insumos: [],
+  })
+  assert.equal(fechamento.success, true, fechamento.message)
+  async function conferir() {
+    const detalhe = await operacao.getPedidoDetalhes(2)
+    const dashboard = await pedidos.getDashboardStats()
+    const relatorio = (await relatorios.getRelatorioGerencial()).dre.find(mes => mes.pedidos === 1)
+    assert.ok(detalhe.custo_congelado_em)
+    assert.equal(detalhe.materiais[0].custo_calculado, 5)
+    assert.equal(detalhe.materiais[0].custo_real_calculado, 10)
+    assert.deepEqual([detalhe.custo_real, detalhe.lucro_liquido], [28, 72])
+    assert.deepEqual([dashboard.custosTotais, dashboard.lucroLiquido], [28, 72])
+    assert.deepEqual([relatorio.custosPedidos, relatorio.lucroPedidos], [28, 72])
+    assert.equal((await pedidos.getPedidosRecentes())[0].lucro_liquido, 72)
+  }
+  await conferir()
+  db.exec('UPDATE filamentos SET preco_rolo = 200 WHERE id = 2')
+  await conferir()
+  db.exec('UPDATE tenants SET custo_hora_maquina = 30, potencia_impressora_w = 1500, tarifa_energia_kwh = 2 WHERE id = 2')
+  await conferir()
+})
+
 test('cadastros e movimentos registram a empresa e o operador corretos', async t => {
   const f = base(t)
   const filamentos = f.operador.carregar('app/actions/filamentos.ts')

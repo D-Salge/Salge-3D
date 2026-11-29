@@ -66,12 +66,8 @@ export async function getRelatorioGerencial(): Promise<RelatorioGerencial> {
   const vendas = db.prepare(`
     SELECT strftime('%Y-%m', COALESCE(data_conclusao, data_pedido)) AS competencia,
       COUNT(*) AS pedidos, COALESCE(SUM(valor_total_cobrado), 0) AS receita,
-      COALESCE(SUM(
-        custo_filamento + custo_insumos + custo_energia + valor_reserva_maquina +
-        taxa_operacional + custo_embalagem + frete_pago + taxas_comissoes + custo_extra_real +
-        CASE WHEN atendimento_tipo = 'Estoque' THEN COALESCE(NULLIF(custo_produto_acabado_real, 0), custo_produto_acabado_estimado) ELSE 0 END
-      ), 0) AS custosPedidos
-    FROM pedidos
+      COALESCE(SUM(custo_gerencial), 0) AS custosPedidos
+    FROM vw_pedidos_custeados
     WHERE tenant_id = ? AND orcamento_status = 'Aprovado' AND status = 'Finalizado'
       AND date(COALESCE(data_conclusao, data_pedido)) >= date(?)
     GROUP BY competencia

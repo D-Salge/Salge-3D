@@ -36,11 +36,8 @@ export async function getResumoProdutos(): Promise<ResumoProduto[]> {
   const vendas = db.prepare(`
     SELECT p.id, p.nome_da_peca, p.cliente_id, p.quantidade,
       p.valor_total_cobrado, p.data_pedido,
-      p.custo_filamento + p.custo_insumos + p.custo_energia +
-      p.valor_reserva_maquina + p.taxa_operacional + p.custo_embalagem +
-      p.frete_pago + p.taxas_comissoes + p.custo_extra_real +
-      CASE WHEN p.atendimento_tipo = 'Estoque' THEN COALESCE(NULLIF(p.custo_produto_acabado_real, 0), p.custo_produto_acabado_estimado) ELSE 0 END AS custo_total
-    FROM pedidos p
+      p.custo_gerencial AS custo_total
+    FROM vw_pedidos_custeados p
     WHERE p.tenant_id = ? AND p.orcamento_status = 'Aprovado'
       AND p.status != 'Cancelado'
     ORDER BY p.data_pedido DESC, p.id DESC

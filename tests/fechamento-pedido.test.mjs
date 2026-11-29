@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import Database from 'better-sqlite3'
 import { applyMigrations } from '../lib/migrations.mjs'
+import { vendasFinalizadasMes } from '../lib/fechamento-mensal.mjs'
 import { finalizarPedidoNoBanco, salvarOperacaoNoBanco, mensagemErroFechamento } from '../lib/fechamento-pedido.mjs'
 
 const contexto = { tenantId: 1, usuarioId: 1, perfil: 'admin' }
@@ -39,6 +40,8 @@ function base(t, { saldo = 0, saldoLote = saldo, arquivado = true } = {}) {
 }
 
 function semEfeitos(f) {
+  assert.equal(f.db.prepare('SELECT COUNT(*) FROM pedido_custos_fechamento').pluck().get(), 0)
+  assert.equal(f.db.prepare('SELECT COUNT(*) FROM pedido_filamentos_fechamento').pluck().get(), 0)
   assert.equal(f.estado().status, 'Acabamento')
   assert.equal(f.estado().tempo_real_horas, null)
   assert.equal(f.estado().data_conclusao, null)
@@ -62,6 +65,56 @@ test('arquivar o filamento não impede fechar quando ainda existe saldo real e l
   assert.equal(f.estado().tempo_real_horas, 3)
   assert.equal(f.saldoDe(f.antigo), 100)
   assert.equal(f.db.prepare('SELECT ativo FROM filamentos WHERE id = ?').get(f.antigo).ativo, 0)
+})
+
+test('congela consumo e horas reais, mantendo o mesmo lucro após reajustes de filamento, máquina e energia', (t) => {
+  const f = base(t, { saldo: 200 })
+  const { db } = f
+  db.exec('UPDATE tenants SET tarifa_energia_kwh = 1 WHERE id = 1')
+  db.exec('UPDATE impressoras SET potencia_w = 1000, custo_hora = 8 WHERE id = 1')
+  db.prepare('UPDATE pedidos SET custo_filamento = 5 WHERE id = ?').run(f.pedido)
+  const revisao = { ...f.revisao, impressoraId: 1, tempoRealHoras: 2, custoExtraReal: 0 }
+  const material = db.prepare('SELECT custo_real_calculado FROM vw_custo_filamentos_pedido WHERE id = ?').pluck()
+  db.prepare('UPDATE filamentos SET preco_rolo = 150 WHERE id = ?').run(f.antigo)
+  assert.equal(material.get(f.linha), 15)
+  db.prepare('UPDATE filamentos SET preco_rolo = 100 WHERE id = ?').run(f.antigo)
+  assert.equal(finalizarPedidoNoBanco(db, contexto, f.pedido, revisao), 'UPDATED')
+  const conferir = () => {
+    assert.deepEqual(db.prepare('SELECT filamento, insumos, energia, maquina FROM pedido_custos_fechamento WHERE pedido_id = ?').get(f.pedido),
+      { filamento: 10, insumos: 0, energia: 2, maquina: 16 })
+    assert.deepEqual(db.prepare('SELECT custo_filamento, custo_gerencial, valor_total_cobrado - custo_gerencial AS lucro FROM vw_pedidos_custeados WHERE id = ?').get(f.pedido),
+      { custo_filamento: 5, custo_gerencial: 46, lucro: 54 })
+    assert.equal(material.get(f.linha), 10)
+    assert.deepEqual(vendasFinalizadasMes(db, 1), { pedidos_finalizados: 1, faturamento_bruto: 100, custos_totais: 46 })
+  }
+  conferir()
+  db.prepare('UPDATE filamentos SET preco_rolo = 200 WHERE id = ?').run(f.antigo)
+  db.exec('UPDATE impressoras SET potencia_w = 2000, custo_hora = 20 WHERE id = 1')
+  db.exec('UPDATE tenants SET tarifa_energia_kwh = 3, custo_hora_maquina = 25 WHERE id = 1')
+  assert.equal(finalizarPedidoNoBanco(db, contexto, f.pedido), 'UNCHANGED')
+  conferir()
+})
+
+test('finalizados sem registro de fechamento preservam os custos gravados no pedido', (t) => {
+  const f = base(t)
+  const id = f.db.prepare(`INSERT INTO pedidos (tenant_id, usuario_id, cliente_id, nome_da_peca, tempo_impressao_horas,
+    valor_total_cobrado, status, custo_filamento, custo_energia, valor_reserva_maquina)
+    SELECT tenant_id, usuario_id, cliente_id, nome_da_peca, 2, 100, 'Finalizado', 7, 3, 6 FROM pedidos WHERE id = ?`).run(f.pedido).lastInsertRowid
+  f.db.prepare('INSERT INTO pedido_filamentos (pedido_id, filamento_id, peso_gasto_gramas, custo_calculado) VALUES (?, ?, 100, 7)').run(id, f.antigo)
+  f.db.prepare('UPDATE filamentos SET preco_rolo = 300 WHERE id = ?').run(f.antigo)
+  assert.deepEqual(f.db.prepare('SELECT custo_congelado_em, custo_gerencial FROM vw_pedidos_custeados WHERE id = ?').get(id),
+    { custo_congelado_em: null, custo_gerencial: 34 })
+  assert.equal(f.db.prepare('SELECT custo_real_calculado FROM vw_custo_filamentos_pedido WHERE pedido_id = ?').pluck().get(id), 7)
+})
+
+test('falha ao gravar os custos reverte a finalização inteira e permite nova tentativa', (t) => {
+  const f = base(t, { saldo: 200 })
+  f.db.exec("CREATE TRIGGER falhar BEFORE INSERT ON pedido_custos_fechamento BEGIN SELECT RAISE(ABORT, 'falha simulada'); END")
+  assert.throws(() => finalizarPedidoNoBanco(f.db, contexto, f.pedido, f.revisao), /falha simulada/)
+  semEfeitos(f)
+  assert.equal(f.saldoDe(f.antigo), 200)
+  f.db.exec('DROP TRIGGER falhar')
+  assert.equal(finalizarPedidoNoBanco(f.db, contexto, f.pedido, f.revisao), 'UPDATED')
 })
 
 test('substituição explícita usa o novo filamento e mantém preço e custo orçado', (t) => {
