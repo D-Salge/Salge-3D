@@ -1,10 +1,12 @@
 'use client'
-import { useState, useEffect, useTransition } from 'react'
+import { useState, useEffect, useRef, useTransition } from 'react'
 import { X } from 'lucide-react'
 import { getContextoRecebimentoPedido, getRecebimentosPorPedido, registrarRecebimento, deletarRecebimento, type ContextoRecebimentoPedido, type Recebimento } from '@/app/actions/recebimentos'
 import { getContasFinanceiras, type ContaFinanceira } from '@/app/actions/contas-financeiras'
 
-export function RecebimentoModal({ pedidoId, onClose, contas = [] }: {
+const CONTAS_VAZIAS: ContaFinanceira[] = []
+
+export function RecebimentoModal({ pedidoId, onClose, contas = CONTAS_VAZIAS }: {
   pedidoId: number
   onClose: () => void
   contas?: ContaFinanceira[]
@@ -12,22 +14,33 @@ export function RecebimentoModal({ pedidoId, onClose, contas = [] }: {
   const [isPending, startTransition] = useTransition()
   const [historico, setHistorico] = useState<Recebimento[]>([])
   const [contexto, setContexto] = useState<ContextoRecebimentoPedido | null>(null)
+  const [carga, setCarga] = useState<{ pedidoId: number; erro: string } | null>(null)
+  const [tentativa, setTentativa] = useState(0)
+  const contasIniciais = useRef(contas)
   const [contasDisponiveis, setContasDisponiveis] = useState(contas)
   const [contaId, setContaId] = useState<number | null>(
     contas.find((conta) => conta.padrao_recebimento)?.id ?? contas[0]?.id ?? null,
   )
   
   const [valor, setValor] = useState('')
-  const [tipoRecebimento, setTipoRecebimento] = useState<'Sinal' | 'Parcial' | 'Quitacao'>('Parcial')
+  const [tipoRecebimento, setTipoRecebimento] = useState<'Sinal' | 'Parcial' | 'Quitacao'>('Quitacao')
   const [forma, setForma] = useState('Pix')
   const [obs, setObs] = useState('')
   const [dataRecebimento, setDataRecebimento] = useState(new Date().toISOString().slice(0, 10))
 
   useEffect(() => {
-    Promise.all([getRecebimentosPorPedido(pedidoId), getContextoRecebimentoPedido(pedidoId)]).then(([pagamentos, resumo]) => {
+    let cancelado = false
+    Promise.all([
+      getRecebimentosPorPedido(pedidoId),
+      getContextoRecebimentoPedido(pedidoId),
+      contasIniciais.current.length > 0 ? Promise.resolve(contasIniciais.current) : getContasFinanceiras(),
+    ]).then(([pagamentos, resumo, contasCarregadas]) => {
+      if (cancelado) return
+      if (!resumo) throw new Error('Pedido não encontrado')
       setHistorico(pagamentos)
       setContexto(resumo)
-      if (!resumo) return
+      setContasDisponiveis(contasCarregadas)
+      setContaId(atual => atual ?? contasCarregadas.find(conta => conta.padrao_recebimento)?.id ?? contasCarregadas[0]?.id ?? null)
       if (resumo.sinal_pendente > 0.009) {
         setTipoRecebimento('Sinal')
         setValor(resumo.sinal_pendente.toFixed(2))
@@ -35,19 +48,17 @@ export function RecebimentoModal({ pedidoId, onClose, contas = [] }: {
         setTipoRecebimento('Quitacao')
         setValor(resumo.saldo_pendente.toFixed(2))
       }
+      setCarga({ pedidoId, erro: '' })
+    }).catch(() => {
+      if (cancelado) return
+      setCarga({ pedidoId, erro: 'Não foi possível carregar o saldo deste pedido. Tente novamente.' })
     })
-  }, [pedidoId])
-
-  useEffect(() => {
-    if (contasDisponiveis.length > 0) return
-    getContasFinanceiras().then((itens) => {
-      setContasDisponiveis(itens)
-      setContaId((atual) => atual ?? itens.find((conta) => conta.padrao_recebimento)?.id ?? itens[0]?.id ?? null)
-    })
-  }, [contasDisponiveis.length])
+    return () => { cancelado = true }
+  }, [pedidoId, tentativa])
 
   function handleSave(e: React.FormEvent) {
     e.preventDefault()
+    if (carga?.pedidoId !== pedidoId || carga.erro || !contexto) return
     startTransition(async () => {
       const res = await registrarRecebimento({
         pedido_id: pedidoId,
@@ -91,6 +102,14 @@ export function RecebimentoModal({ pedidoId, onClose, contas = [] }: {
           <button onClick={onClose} className="text-muted-foreground hover:text-foreground"><X size={20}/></button>
         </div>
 
+        {carga?.pedidoId !== pedidoId ? <p role="status" className="py-4 text-sm text-muted-foreground">Carregando saldo e pagamentos do pedido…</p>
+          : carga.erro ? <div role="alert" className="space-y-3 py-4 text-sm">
+            <p>{carga.erro}</p>
+            <button type="button" onClick={() => {
+              setCarga(null)
+              setTentativa(atual => atual + 1)
+            }} className="rounded-lg border border-border px-3 py-2">Tentar novamente</button>
+          </div> : <>
         {contexto && <div className="mb-5 grid grid-cols-2 gap-2 rounded-xl border border-border bg-subtle p-4 text-xs">
           <div><span className="text-muted-foreground">Total</span><p className="mt-1 font-mono text-secondary-foreground">{moeda(contexto.valor_total)}</p></div>
           <div><span className="text-muted-foreground">Saldo pendente</span><p className="mt-1 font-mono text-warning">{moeda(contexto.saldo_pendente)}</p></div>
@@ -165,6 +184,7 @@ export function RecebimentoModal({ pedidoId, onClose, contas = [] }: {
             </button>
           </div>
         </form>
+        </>}
       </div>
     </div>
   )
