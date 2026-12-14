@@ -9,6 +9,8 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
 import Database from 'better-sqlite3'
+import JSZip from 'jszip'
+import sharp from 'sharp'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const NEXT_BIN = join(ROOT, 'node_modules', 'next', 'dist', 'bin', 'next')
@@ -561,6 +563,30 @@ async function executarTestesPermissoesActions(baseUrl, db, dados, actions) {
   assert.equal(db.prepare('SELECT nome FROM tenants WHERE id = ?').get(dados.tenantB).nome, 'Empresa B atualizada por HTTP')
 }
 
+async function testarPrevia3mf(baseUrl, dados) {
+  const zip = new JSZip()
+  const png = await sharp({ create: { width: 24, height: 16, channels: 3, background: '#f97316' } }).png().toBuffer()
+  zip.file('Metadata/plate_2.png', png)
+  const form = new FormData()
+  form.set('arquivo', new Blob([await zip.generateAsync({ type: 'nodebuffer' })]), 'vaso.3mf')
+  const headers = { Cookie: `salge_session=${dados.sessoes.adminA}` }
+  const upload = await fetch(`${baseUrl}/api/pedidos/${dados.pedidoAdministrador}/arquivos`, { method: 'POST', headers, body: form })
+  assert.equal(upload.status, 200)
+  const { id } = await upload.json()
+  const url = `${baseUrl}/api/arquivos/${id}/previa`
+  assert.deepEqual(await (await fetch(url, { headers })).json(), { plates: [2] })
+  const imagem = await fetch(url + '?plate=2', { headers })
+  assert.equal(imagem.status, 200)
+  assert.equal(imagem.headers.get('content-type'), 'image/png')
+  assert.match(imagem.headers.get('cache-control'), /no-store/)
+  assert.equal((await sharp(Buffer.from(await imagem.arrayBuffer())).metadata()).width, 24)
+  assert.equal((await fetch(url + '?plate=1', { headers })).status, 404)
+  assert.equal((await fetch(url + '?plate=0', { headers })).status, 400)
+  assert.equal((await fetch(url + '?plate=2')).status, 401)
+  assert.equal((await fetch(url + '?plate=2', { headers: { Cookie: `salge_session=${dados.sessoes.adminB}` } })).status, 404)
+  console.log('OK: envio, leitura e isolamento da prévia 3MF.')
+}
+
 let temporario
 let servidor
 let db
@@ -609,6 +635,7 @@ try {
   servidor.stderr.on('data', (chunk) => { saidaServidor += chunk.toString() })
   const baseUrl = `http://127.0.0.1:${porta}`
   await esperarServidor(baseUrl, servidor, () => saidaServidor)
+  await testarPrevia3mf(baseUrl, dados)
 
   db = new Database(caminhoBanco)
   db.pragma('foreign_keys = ON')

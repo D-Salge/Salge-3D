@@ -2,9 +2,12 @@
 
 import db from "@/lib/db";
 import { exigirSessao } from "@/lib/session";
-import { obterResumoVisualDashboard } from "@/lib/dashboard-resumo.mjs";
+import { obterResumoVisualDashboard, serieComercial } from "@/lib/dashboard-resumo.mjs";
+
+export type DiaComercial = { dia: string; faturamento: number; lucro: number; pedidos: number; saldo: number };
 
 export interface DashboardVisual {
+  comercial: DiaComercial[];
   dias: Array<{ dia: string; valor: number }>;
   filamentoGramas: number;
   impressoras: Array<{
@@ -31,5 +34,8 @@ export async function getDashboardVisual(): Promise<DashboardVisual> {
     month: "2-digit",
     day: "2-digit",
   }).format(new Date());
-  return obterResumoVisualDashboard(db, sessao.tenantId, hoje);
+  return {
+    ...obterResumoVisualDashboard(db, sessao.tenantId, hoje),
+    comercial: serieComercial(db, sessao.tenantId, hoje),
+  };
 }

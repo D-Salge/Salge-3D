@@ -15,7 +15,10 @@ export async function executarTestesInterfaceHttp(baseUrl, token) {
   assert.match(dashboard, /<title>Visão Geral · Salge 3D<\/title>/)
   assert.match(dashboard, /Faturamento no mês/)
   assert.match(dashboard, /Estoque físico de filamento/)
-  assert.doesNotMatch(dashboard, /<kbd[^>]*>Ctrl K<\/kbd>/)
+  assert.match(dashboard, /<kbd[^>]*>Ctrl K<\/kbd>/)
+  assert.match(dashboard, /Desempenho financeiro/)
+  assert.match(dashboard, /Impressão atual/)
+  assert.match(await consultar('/pedidos'), /Lista de pedidos/)
 
   const vendas = await consultar('/produtos?aba=vendas')
   assert.match(vendas, /id="sales-tab"[^>]*aria-selected="true"/)

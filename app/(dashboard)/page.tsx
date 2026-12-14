@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 };
 
 export default async function VisaoGeralPage() {
-  const sessao = await exigirSessao();
+  await exigirSessao();
   await getDespesasRecorrentes();
   const [stats, pedidos, pendencias, visual] = await Promise.all([
     getDashboardStats(),
@@ -20,20 +20,12 @@ export default async function VisaoGeralPage() {
     getCentralPendencias(),
     getDashboardVisual(),
   ]);
-  const hoje = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/Sao_Paulo",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
   return (
     <DashboardOverview
       stats={stats}
       pedidos={pedidos}
       pendencias={pendencias}
       visual={visual}
-      nome={sessao.nome}
-      hoje={hoje}
     />
   );
 }

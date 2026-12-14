@@ -72,6 +72,24 @@
   font-size: 13px;
   overflow-wrap: anywhere;
 }
+.previa-3mf {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: radial-gradient(ellipse, color-mix(in srgb, var(--accent) 9%, transparent), transparent), var(--subtle);
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.bambu-machine > .previa-3mf { margin-inline: 20px; }
+.previa-3mf img { width: 100%; height: 170px; object-fit: contain; }
+.arquivo-3mf { margin-top: 10px; font-size: 12px; }
+.arquivo-3mf summary { cursor: pointer; color: var(--accent); }
+.arquivo-3mf .seletor-3mf label { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.arquivo-3mf select { background: var(--background); border: 1px solid var(--border); padding: 6px; border-radius: 8px; }
 .bambu-progress-label {
   display: flex;
   justify-content: space-between;

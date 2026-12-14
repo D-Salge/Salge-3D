@@ -4,6 +4,7 @@ import db from "@/lib/db";
 import { exigirPerfil, exigirSessao } from "@/lib/session";
 import { registrarAuditoria } from "@/lib/auditoria";
 import { validarConexaoBambu } from "@/lib/bambu-telemetria.mjs";
+import { listarPlates3mf } from "@/lib/previa-3mf.mjs";
 import {
   chaveBambu,
   cifrarCodigoBambu,
@@ -11,6 +12,7 @@ import {
 } from "@/lib/bambu-segredos.mjs";
 import {
   listarConfiguracoesBambu,
+  arquivos3mfDoLote,
   opcoesLotesBambu,
   salvarConfiguracaoBambu,
   vincularLoteBambu,
@@ -30,6 +32,7 @@ const mensagens: Record<string, string> = {
   SERIAL_JA_VINCULADO:
     "Esse número de série já está configurado em outra impressora.",
   LOTE_INVALIDO: "Selecione um lote ativo deste pedido e desta impressora.",
+  PREVIA_INVALIDA: "Confira o arquivo e a plate ou vincule sem prévia.",
   UNAUTHORIZED: "Faça login novamente.",
   FORBIDDEN: "Seu perfil não permite essa alteração.",
 };
@@ -153,7 +156,11 @@ export async function desativarConexaoBambu(impressoraId: number) {
 export async function getLotesParaMonitorBambu(impressoraId: number) {
   const session = await exigirPerfil(["admin", "operador"]);
   if (!idValido(impressoraId)) return [];
-  return opcoesLotesBambu(db, session.tenantId, impressoraId);
+  const lotes = opcoesLotesBambu(db, session.tenantId, impressoraId);
+  return lotes.map((lote: { id: number }) => ({
+    ...lote,
+    arquivos: arquivos3mfDoLote(db, session.tenantId, lote.id),
+  }));
 }
 
 export async function vincularImpressaoBambu(input: {
@@ -161,6 +168,7 @@ export async function vincularImpressaoBambu(input: {
   loteId: number;
   referencia: string;
   jobKey: string;
+  previa?: { arquivoId: number; plate: number } | null;
 }) {
   try {
     const session = await exigirPerfil(["admin", "operador"]);
@@ -175,6 +183,16 @@ export async function vincularImpressaoBambu(input: {
         success: false,
         message: "Informe a plate e a execução (até 120 caracteres).",
       };
+    if (input.previa != null) {
+      const { arquivoId, plate } = input.previa;
+      if (!idValido(arquivoId) || !idValido(plate) ||
+          !arquivos3mfDoLote(db, session.tenantId, input.loteId)
+            .some((a: { id: number }) => a.id === arquivoId)) throw new Error("PREVIA_INVALIDA");
+      const arquivo = db.prepare("SELECT conteudo FROM arquivos_producao WHERE tenant_id = ? AND id = ?")
+        .get(session.tenantId, arquivoId) as { conteudo: Buffer } | undefined;
+      if (!arquivo || !(await listarPlates3mf(arquivo.conteudo)).includes(plate))
+        throw new Error("PREVIA_INVALIDA");
+    }
     const current = obterMonitoramentoBambu(session.tenantId).find(
       (c) => c.impressoraId === input.impressoraId,
     );

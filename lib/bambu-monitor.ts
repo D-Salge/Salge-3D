@@ -42,6 +42,7 @@ export interface ResumoBambu {
     nome: string;
     pedidoId: number;
     pedido: string | null;
+    previa: { arquivoId: number; plate: number } | null;
   } | null;
 }
 type Configuracao = {
@@ -138,6 +139,11 @@ export function obterMonitoramentoBambu(tenantId: number): ResumoBambu[] {
               nome: link.nome,
               pedidoId: link.pedidoId,
               pedido: link.pedido,
+              previa: link.arquivoId && link.plate && snapshot.dadosAtuais &&
+                snapshot.jobKey === link.jobKey &&
+                ["RUNNING", "PREPARE", "SLICING", "PAUSE"].includes(snapshot.estado ?? "")
+                ? { arquivoId: link.arquivoId, plate: link.plate }
+                : null,
               ativo: snapshot.dadosAtuais && link.jobKey === snapshot.jobKey,
             }
           : null,

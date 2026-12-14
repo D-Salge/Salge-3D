@@ -38,6 +38,17 @@ export function BuscaGlobal() {
   const buscaAtual = useRef(0)
 
   useEffect(() => {
+    function atalho(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setAberta(true)
+      }
+    }
+    window.addEventListener('keydown', atalho)
+    return () => window.removeEventListener('keydown', atalho)
+  }, [])
+
+  useEffect(() => {
     if (!aberta) return
     const overflowAnterior = document.body.style.overflow
     document.body.style.overflow = 'hidden'
@@ -91,6 +102,7 @@ export function BuscaGlobal() {
       <button type="button" onClick={() => setAberta(true)} aria-label="Buscar no ERP" className="flex h-9 items-center gap-2 rounded-lg border border-border bg-subtle px-2.5 text-muted-foreground transition hover:border-border hover:text-secondary-foreground sm:min-w-44 sm:px-3">
         <Search size={14} />
         <span className="hidden flex-1 text-left text-xs sm:block">Buscar no ERP</span>
+        <kbd aria-hidden="true">Ctrl K</kbd>
       </button>
 
       {aberta && (

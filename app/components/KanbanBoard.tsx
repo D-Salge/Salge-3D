@@ -23,6 +23,7 @@ import {
 } from "@/app/actions/planejamento";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { CapaProduto } from "./CapaProduto";
 
 interface KanbanBoardProps {
   pedidos: PedidoResumo[];
@@ -117,6 +118,9 @@ export function KanbanBoard({ pedidos }: KanbanBoardProps) {
                         {pedido.tempo_impressao_horas}h
                       </div>
                     </div>
+                    <Link href={`/pedidos/${pedido.id}`} className="sg-job-picture" aria-label={pedido.nome_da_peca}>
+                      <CapaProduto arquivoId={pedido.arquivo_3mf_id}/>
+                    </Link>
                     <Link
                       href={`/pedidos/${pedido.id}`}
                       className="text-sm font-semibold text-foreground leading-tight hover:text-accent"

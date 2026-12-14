@@ -149,6 +149,7 @@ export interface ActionResult {
 }
 
 export interface PedidoResumo {
+  arquivo_3mf_id?: number | null
   id: number
   nome_da_peca: string
   cliente_nome: string
@@ -385,7 +386,7 @@ export async function getFilamentos(): Promise<Filamento[]> {
     .all(TENANT_ID) as Filamento[]
 }
 
-export async function getPedidosRecentes(limite = 20): Promise<PedidoResumo[]> {
+export async function getPedidosRecentes(limite = 20, inicio = 0): Promise<PedidoResumo[]> {
   const sessao = await exigirSessao()
   const TENANT_ID = sessao.tenantId
 
@@ -394,6 +395,10 @@ export async function getPedidosRecentes(limite = 20): Promise<PedidoResumo[]> {
     .prepare(
       `SELECT
          p.id,
+         (SELECT a.id FROM arquivos_producao a
+          WHERE a.tenant_id = p.tenant_id AND a.ativo = 1 AND a.extensao = '.3mf'
+            AND (a.pedido_id = p.id OR (a.produto_id = p.produto_id AND a.produto_versao_id = p.produto_versao_id))
+          ORDER BY a.id DESC LIMIT 1) AS arquivo_3mf_id,
          p.nome_da_peca,
          c.nome  AS cliente_nome,
          c.telefone AS cliente_telefone,
@@ -447,10 +452,10 @@ export async function getPedidosRecentes(limite = 20): Promise<PedidoResumo[]> {
        JOIN clientes c ON c.id = p.cliente_id
        LEFT JOIN impressoras imp ON imp.id = p.impressora_id
        WHERE p.tenant_id = ?
-       ORDER BY p.data_pedido DESC
-       LIMIT ?`
+       ORDER BY p.data_pedido DESC, p.id DESC
+       LIMIT ? OFFSET ?`
     )
-    .all(TENANT_ID, limite) as PedidoResumo[]
+    .all(TENANT_ID, Math.max(1, Math.min(500, Math.trunc(limite))), Math.max(0, Math.trunc(inicio))) as PedidoResumo[]
 }
 
 export async function getPedidoParaDuplicar(pedidoId: number): Promise<PedidoParaDuplicar | null> {
@@ -1311,6 +1316,10 @@ export async function getPedidosKanban(): Promise<PedidoResumo[]> {
     .prepare(
       `SELECT
          p.id,
+         (SELECT a.id FROM arquivos_producao a
+          WHERE a.tenant_id = p.tenant_id AND a.ativo = 1 AND a.extensao = '.3mf'
+            AND (a.pedido_id = p.id OR (a.produto_id = p.produto_id AND a.produto_versao_id = p.produto_versao_id))
+          ORDER BY a.id DESC LIMIT 1) AS arquivo_3mf_id,
          p.nome_da_peca,
          c.nome  AS cliente_nome,
          c.telefone AS cliente_telefone,

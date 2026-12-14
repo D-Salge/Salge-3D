@@ -20,7 +20,10 @@ import {
   salvarConexaoBambu,
   vincularImpressaoBambu,
 } from "@/app/actions/bambu";
+import { ImpressaoAtual } from "./ImpressaoAtual";
+import type { DashboardVisual } from "@/app/actions/dashboard";
 import { PrinterGlyph } from "@/app/components/PrinterGlyph";
+import { EscolherPrevia, Miniatura3mf } from "@/app/components/Previa3mf";
 
 type Setup = {
   podeConfigurar: boolean;
@@ -29,6 +32,7 @@ type Setup = {
   configuracoes: Array<{ impressoraId: number; host: string; serial: string }>;
 };
 type Lote = {
+  arquivos: Array<{ id: number; nome: string; versao: number }>;
   id: number;
   codigo: string;
   nome: string;
@@ -46,7 +50,7 @@ const tempo = (n: number | undefined) =>
       ? `${Math.floor(n / 60)}h ${Math.round(n % 60)}min`
       : `${Math.round(n)} min`;
 
-export function BambuMonitor({ setup }: { setup?: Setup }) {
+export function BambuMonitor({ setup, bancada }: { setup?: Setup; bancada?: DashboardVisual["impressoras"] }) {
   const router = useRouter();
   const [monitors, setMonitors] = useState<ResumoBambu[]>([]);
   const [erro, setErro] = useState("");
@@ -62,6 +66,7 @@ export function BambuMonitor({ setup }: { setup?: Setup }) {
   const [vinculando, setVinculando] = useState<ResumoBambu | null>(null);
   const [lotes, setLotes] = useState<Lote[]>([]);
   const [loteId, setLoteId] = useState("");
+  const loteAtual = lotes.find((l) => l.id === Number(loteId));
   const [referencia, setReferencia] = useState("");
   const [pending, startTransition] = useTransition();
   const atualizar = useCallback(async (signal?: AbortSignal) => {
@@ -156,15 +161,19 @@ export function BambuMonitor({ setup }: { setup?: Setup }) {
       }
     });
   }
-  function salvarVinculo(event: React.FormEvent) {
+  function salvarVinculo(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!vinculando?.jobKey) return;
+    const dados = new FormData(event.currentTarget);
+    const arquivoId = Number(dados.get("arquivo3mf"));
+    const plate = Number(dados.get("plate3mf"));
     startTransition(async () => {
       const r = await vincularImpressaoBambu({
         impressoraId: vinculando.impressoraId,
         loteId: Number(loteId),
         referencia,
         jobKey: vinculando.jobKey!,
+        previa: arquivoId && plate ? { arquivoId, plate } : null,
       });
       setMensagem(r.message);
       if (r.success) {
@@ -173,6 +182,7 @@ export function BambuMonitor({ setup }: { setup?: Setup }) {
       }
     });
   }
+  if (bancada) return <ImpressaoAtual bancada={bancada} monitores={monitors} erro={erro}/>;
   if (!setup && !monitors.length && !erro) return null;
   return (
     <section className="bambu-panel" aria-label="Monitoramento Bambu Lab">
@@ -248,6 +258,12 @@ export function BambuMonitor({ setup }: { setup?: Setup }) {
               </span>
             </div>
             {m.mensagem && <p className="bambu-notice">{m.mensagem}</p>}
+            {!erro && m.vinculo?.ativo && m.vinculo.previa && (
+              <Miniatura3mf
+                key={`${m.jobKey}-${m.vinculo.previa.arquivoId}-${m.vinculo.previa.plate}`}
+                {...m.vinculo.previa}
+              />
+            )}
             <p className="bambu-file">
               {m.dados.arquivo ||
                 m.dados.caminhoArquivo?.split(/[\\/]/).pop() ||
@@ -536,6 +552,9 @@ export function BambuMonitor({ setup }: { setup?: Setup }) {
                 placeholder="Plate 2 · Tampas · Execução 1"
               />
             </label>
+            {loteAtual && (
+              <EscolherPrevia key={loteAtual.id} arquivos={loteAtual.arquivos} caminho={vinculando.dados.caminhoArquivo} />
+            )}
             {!lotes.length && (
               <p className="bambu-hint">
                 Nenhum lote ativo disponível para esta máquina. Crie o lote em{" "}
