@@ -2,8 +2,43 @@
 
 import Image from "next/image";
 import { useEffect, useState } from "react";
+import type { ResumoBambu } from "@/lib/bambu-monitor";
 
 type Arquivo = { id: number; nome: string; versao: number };
+
+const avisos = {
+  aguardando: "Aguardando o nome do projeto na impressora.",
+  buscando: "Buscando prévia na impressora…",
+  ausente: "Projeto não encontrado no armazenamento da impressora.",
+  semImagem: "A mesa atual não tem uma prévia legível no projeto.",
+  varias: "Há várias mesas no projeto. Vincule a mesa correta para mostrar a prévia.",
+  grande: "O projeto supera o limite de 96 MB da prévia automática.",
+  acesso: "A impressora recusou o acesso aos arquivos. Confira as permissões locais.",
+  indisponivel: "Não foi possível ler o projeto pela rede local.",
+};
+
+export function PreviaImpressao({ monitor, compacto = false }: { monitor: ResumoBambu; compacto?: boolean }) {
+  const [falha, setFalha] = useState<string | null>(null);
+  if (!monitor.dadosAtuais) return null;
+  const direta = monitor.previaDireta;
+  const manual = monitor.vinculo?.ativo && monitor.vinculo.previa;
+  if (manual) return <Miniatura3mf key={`${monitor.jobKey}-${manual.arquivoId}-${manual.plate}`} {...manual}/>;
+  if (!direta) return null;
+  if (direta.estado === "pronta" && falha !== direta.id) return (
+    <figure className="previa-3mf">
+      <Image
+        src={`/api/impressoras/monitoramento?impressora=${monitor.impressoraId}&previa=${direta.id}`}
+        alt={`Mesa ${direta.plate} da impressão em ${monitor.nome}`}
+        unoptimized width={600} height={600} onError={() => setFalha(direta.id)}
+      />
+      <figcaption>Mesa {direta.plate} · Direto da impressora</figcaption>
+    </figure>
+  );
+  const mensagem = avisos[direta.estado === "pronta" ? "indisponivel" : direta.estado];
+  return <p className="bambu-hint" role="status">
+    {compacto && !["buscando", "aguardando"].includes(direta.estado) ? "Prévia indisponível" : mensagem}
+  </p>;
+}
 
 export function Miniatura3mf({ arquivoId, plate }: { arquivoId: number; plate: number }) {
   const [falhou, setFalhou] = useState(false);
@@ -59,7 +94,7 @@ function Plates({ id, vinculando, caminho }: { id: number; vinculando?: boolean;
         <label>
           Plate do arquivo
           <select value={plate} onChange={e => setPlate(Number(e.target.value))}>
-            {vinculando && <option value={0}>Sem prévia</option>}
+            {vinculando && <option value={0}>Usar prévia automática</option>}
             {plates.map(n => <option key={n} value={n}>Plate {n}</option>)}
           </select>
         </label>
@@ -87,13 +122,13 @@ export function PreviaArquivoPedido({ id }: { id: number }) {
 }
 
 export function EscolherPrevia({ arquivos, caminho }: { arquivos: Arquivo[]; caminho?: string }) {
-  const [id, setId] = useState(arquivos.length === 1 ? arquivos[0].id : 0);
-  if (!arquivos.length) return <p className="bambu-hint">Para exibir a peça, anexe um 3MF ao pedido. Você pode vincular sem prévia.</p>;
+  const [id, setId] = useState(0);
+  if (!arquivos.length) return <p className="bambu-hint">A prévia automática usa o projeto da impressora. O anexo é opcional.</p>;
   return <>
     <label>
       Arquivo 3MF da impressão (opcional)
       <select value={id} onChange={e => setId(Number(e.target.value))}>
-        <option value={0}>Sem arquivo</option>
+        <option value={0}>Usar prévia automática</option>
         {arquivos.map(a => <option key={a.id} value={a.id}>{a.nome} · v{a.versao}</option>)}
       </select>
     </label>

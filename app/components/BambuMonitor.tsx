@@ -23,7 +23,7 @@ import {
 import { ImpressaoAtual } from "./ImpressaoAtual";
 import type { DashboardVisual } from "@/app/actions/dashboard";
 import { PrinterGlyph } from "@/app/components/PrinterGlyph";
-import { EscolherPrevia, Miniatura3mf } from "@/app/components/Previa3mf";
+import { EscolherPrevia, PreviaImpressao } from "@/app/components/Previa3mf";
 
 type Setup = {
   podeConfigurar: boolean;
@@ -230,7 +230,7 @@ export function BambuMonitor({ setup, bancada }: { setup?: Setup; bancada?: Dash
             <h3>Nenhuma impressora conectada</h3>
             <p>
               Cadastre o IP, o número de série e o código de acesso local da
-              P2S. O PC do ERP precisa alcançar a impressora na mesma rede.
+              P2S ou A1 Mini. O PC do ERP precisa alcançar a impressora na mesma rede.
             </p>
             <p>
               Continue usando o Bambu Handy e o Studio normalmente. Não é
@@ -258,12 +258,7 @@ export function BambuMonitor({ setup, bancada }: { setup?: Setup; bancada?: Dash
               </span>
             </div>
             {m.mensagem && <p className="bambu-notice">{m.mensagem}</p>}
-            {!erro && m.vinculo?.ativo && m.vinculo.previa && (
-              <Miniatura3mf
-                key={`${m.jobKey}-${m.vinculo.previa.arquivoId}-${m.vinculo.previa.plate}`}
-                {...m.vinculo.previa}
-              />
-            )}
+            {!erro && <PreviaImpressao monitor={m}/>}
             <p className="bambu-file">
               {m.dados.arquivo ||
                 m.dados.caminhoArquivo?.split(/[\\/]/).pop() ||
@@ -321,7 +316,7 @@ export function BambuMonitor({ setup, bancada }: { setup?: Setup; bancada?: Dash
               <p className="bambu-notice">
                 A impressora reportou o erro 0x
                 {m.dados.erroImpressao!.toString(16).toUpperCase()}. Confira a
-                tela da P2S.
+                tela da impressora.
               </p>
             )}
             {m.vinculo && (
@@ -481,7 +476,7 @@ export function BambuMonitor({ setup, bancada }: { setup?: Setup; bancada?: Dash
               </small>
             </label>
             <p className="bambu-hint">
-              Consulte esses dados nas configurações de rede da P2S ou no Bambu
+              Consulte esses dados nas configurações de rede da impressora ou no Bambu
               Studio. Mantenha o modo de conexão atual.
             </p>
             {mensagem && (

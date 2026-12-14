@@ -1,6 +1,16 @@
-# Monitoramento local da Bambu Lab P2S
+# Monitoramento local da Bambu Lab P2S e A1 Mini
 
-O ERP acompanha a impressão pela rede local e mantém o uso normal do Bambu Handy e do Bambu Studio. O conector só assina o tópico de relatórios MQTT: não envia arquivos, não inicia, pausa ou cancela impressões e não muda temperaturas.
+O ERP acompanha a impressão pela rede local e mantém o uso normal do Bambu Handy e do Bambu Studio. O conector lê relatórios MQTT e o projeto atual via FTPS. Não envia arquivos, não inicia, pausa ou cancela impressões e não muda temperaturas.
+
+## Prévia automática
+
+Com a impressora cadastrada e uma impressão ativa, abra **Visão geral**, **Produção** ou **Impressoras**. A prévia funciona sem pedido, lote ou anexo. O servidor tenta ler o 3MF correspondente ao nome informado pela impressora na raiz, em `/cache` ou em `/model` pelo FTPS local na porta 990. O código de acesso é o mesmo do monitor. A leitura depende de o firmware permitir FTPS com certificado válido, canal de dados protegido e acesso ao arquivo.
+
+O ERP procura a imagem da mesa indicada em `Metadata/plate_N.gcode`. Se o número não vier no relatório, só usa a imagem quando houver uma única mesa com prévia. Uma mesa escolhida manualmente em **Vincular plate** tem prioridade. Para voltar ao modo automático, selecione **Usar prévia automática**.
+
+O limite para a transferência automática é de 96 MiB por projeto, com até duas leituras simultâneas. O servidor processa o 3MF em memória e guarda só a miniatura para a execução atual. A imagem fica indisponível se faltar uma leitura recente, se a impressão encerrar ou quando mudar a execução. Também é possível anexar um projeto manualmente se o arquivo não estiver disponível na impressora.
+
+Referências de compatibilidade do [cliente Bambu do Home Assistant](https://github.com/greghesp/ha-bambulab/blob/main/custom_components/bambu_lab/pybambu/bambu_client.py) e da [identificação do projeto em impressão](https://github.com/greghesp/ha-bambulab/blob/main/custom_components/bambu_lab/pybambu/models.py).
 
 ## Configurar no computador do ERP
 
@@ -33,10 +43,10 @@ O vínculo é explícito e não tenta adivinhar pedidos pelo nome do arquivo. Um
 
 Terminar uma plate não conclui o pedido. A conclusão, as peças aprovadas, os consumos reais, os custos e o estoque continuam pelo fluxo de conferência existente. O monitor não incrementa quantidades nem executa baixas.
 
-## Prévia da peça em impressão
+## Escolher uma imagem manualmente (opcional)
 
 1. Em **Pedido → Arquivos de produção**, envie o projeto `.3mf` do Bambu Studio. Se o arquivo já estiver anexado, use **Ver plates do 3MF** para conferir as imagens sem depender da impressora.
-2. Ao usar **Vincular plate**, selecione o lote. O ERP oferece os projetos ativos desse pedido ou da mesma versão técnica do produto. Um projeto único já vem selecionado.
+2. Ao usar **Vincular plate**, selecione o lote e o arquivo. O ERP oferece os projetos ativos desse pedido ou da mesma versão técnica do produto.
 3. Confira a imagem antes de salvar. Quando a impressora informa um caminho como `Metadata/plate_2.gcode`, o ERP sugere a plate de mesmo número. Se não informar o número e houver várias miniaturas, escolha a plate manualmente. É possível manter o vínculo sem imagem.
 4. O monitor em **Visão geral**, **Produção** e **Impressoras** mostra a prévia enquanto o vínculo e a leitura estão atuais. Para corrigir a escolha, use **Vincular plate** novamente. Enviar uma versão nova não substitui a imagem em uso. Excluir o arquivo remove a prévia.
 
@@ -59,4 +69,4 @@ O backup SQLite não contém a chave local. Ao restaurar em outro computador sem
 - Projeto ha-bambulab: [configuração local e campos necessários](https://github.com/greghesp/ha-bambulab/blob/main/docs/setup.mdx).
 - Campos do relatório P2S e certificados públicos conferidos com os artefatos de referência do [ha-bambulab](https://github.com/greghesp/ha-bambulab/tree/main/custom_components/bambu_lab/pybambu). O conector do ERP é independente e somente de leitura.
 
-Os testes automatizados usam transporte simulado e bancos descartáveis. Eles não substituem o teste com a P2S, seu firmware e sua rede.
+Os testes automatizados usam transporte simulado e bancos descartáveis. A confirmação em cada impressora depende do firmware e da rede local.

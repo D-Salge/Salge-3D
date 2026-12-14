@@ -3,6 +3,7 @@ import { connect } from "mqtt";
 import { createHash } from "node:crypto";
 import db from "@/lib/db";
 import { criarMonitorBambu } from "@/lib/bambu-conexao.mjs";
+import { criarPreviaBambu } from "@/lib/bambu-previa.mjs";
 import { chaveBambu, decifrarCodigoBambu } from "@/lib/bambu-segredos.mjs";
 import {
   listarConfiguracoesBambu,
@@ -23,7 +24,12 @@ export interface DadosBambu {
   caminhoArquivo?: string;
   erroImpressao?: number;
 }
+export type PreviaDireta =
+  | { estado: "pronta"; id: string; plate: number }
+  | { estado: "aguardando" | "buscando" | "ausente" | "semImagem" | "varias" | "grande" | "acesso" | "indisponivel" };
+
 export interface ResumoBambu {
+  previaDireta: PreviaDireta | null;
   impressoraId: number;
   nome: string;
   conexao: string;
@@ -54,7 +60,17 @@ type Configuracao = {
   codigo_cifrado: string;
 };
 type Monitor = ReturnType<typeof criarMonitorBambu>;
-type Entry = { monitor: Monitor; signature: string; ultimoAcesso: number };
+type Entry = {
+  monitor: Monitor;
+  previa: ReturnType<typeof criarPreviaBambu>;
+  signature: string;
+  ultimoAcesso: number;
+};
+
+function fechar(entry: Entry) {
+  entry.previa.limpar();
+  entry.monitor.fechar();
+}
 declare global {
   var __salgeBambu:
     | { entradas: Map<string, Entry>; limpeza: ReturnType<typeof setInterval> }
@@ -67,7 +83,7 @@ function pool() {
     const limpeza = setInterval(() => {
       for (const [id, entry] of entradas)
         if (Date.now() - entry.ultimoAcesso > 120000) {
-          entry.monitor.fechar();
+            fechar(entry);
           entradas.delete(id);
         }
     }, 30000);
@@ -83,7 +99,8 @@ export function desconectarMonitorBambu(
 ) {
   const entries = pool(),
     id = `${tenantId}:${impressoraId}`;
-  entries.get(id)?.monitor.fechar();
+  const entry = entries.get(id);
+  if (entry) fechar(entry);
   entries.delete(id);
 }
 
@@ -93,7 +110,7 @@ export function obterMonitoramentoBambu(tenantId: number): ResumoBambu[] {
     validos = new Set(configs.map((c) => `${tenantId}:${c.impressora_id}`));
   for (const [id, entry] of entries)
     if (id.startsWith(`${tenantId}:`) && !validos.has(id)) {
-      entry.monitor.fechar();
+      fechar(entry);
       entries.delete(id);
     }
   return configs.map((config) => {
@@ -104,7 +121,7 @@ export function obterMonitoramentoBambu(tenantId: number): ResumoBambu[] {
     try {
       let entry = entries.get(id);
       if (entry && entry.signature !== signature) {
-        entry.monitor.fechar();
+        fechar(entry);
         entries.delete(id);
         entry = undefined;
       }
@@ -114,11 +131,10 @@ export function obterMonitoramentoBambu(tenantId: number): ResumoBambu[] {
           chaveBambu(db.name),
           id,
         );
+        const credenciais = { host: config.host, serial: config.serial, accessCode };
         entry = {
-          monitor: criarMonitorBambu(
-            { host: config.host, serial: config.serial, accessCode },
-            { conectar: connect },
-          ),
+          monitor: criarMonitorBambu(credenciais, { conectar: connect }),
+          previa: criarPreviaBambu(credenciais),
           signature,
           ultimoAcesso: Date.now(),
         };
@@ -131,6 +147,7 @@ export function obterMonitoramentoBambu(tenantId: number): ResumoBambu[] {
         impressoraId: config.impressora_id,
         nome: config.nome,
         ...snapshot,
+        previaDireta: entry.previa.atualizar(snapshot),
         vinculo: link
           ? {
               loteId: link.loteId,
@@ -153,6 +170,7 @@ export function obterMonitoramentoBambu(tenantId: number): ResumoBambu[] {
         impressoraId: config.impressora_id,
         nome: config.nome,
         conexao: "Erro",
+        previaDireta: null,
         atualizadoEm: null,
         dadosAtuais: false,
         mensagem:
@@ -165,4 +183,11 @@ export function obterMonitoramentoBambu(tenantId: number): ResumoBambu[] {
       };
     }
   });
+}
+
+export function obterImagemBambu(tenantId: number, impressoraId: number, id: string): Buffer | null {
+  const resumo = obterMonitoramentoBambu(tenantId).find(m => m.impressoraId === impressoraId);
+  if (resumo?.previaDireta?.estado !== "pronta" || resumo.previaDireta.id !== id) return null;
+  const entry = pool().get(`${tenantId}:${impressoraId}`);
+  return entry?.previa.imagem(entry.monitor.snapshot(), id) ?? null;
 }

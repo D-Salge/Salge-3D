@@ -483,6 +483,13 @@ async function executarTestesBambu(baseUrl, db, dados, actions) {
     .run(dados.tenantA,impressora.id,'192.168.1.120','FAKEP2S000001',fakeCipher)
   const anonimo = await fetch(`${baseUrl}/api/impressoras/monitoramento`)
   assert.equal(anonimo.status,401)
+  const urlImagem = `${baseUrl}/api/impressoras/monitoramento?impressora=${impressora.id}&previa=00000000-0000-0000-0000-000000000000`
+  assert.equal((await fetch(urlImagem)).status,401)
+  for (const token of [dados.sessoes.adminA, dados.sessoes.adminB]) {
+    const res = await fetch(urlImagem, {headers:{Cookie:`salge_session=${token}`}})
+    assert.equal(res.status,404)
+    assert.match(res.headers.get('cache-control'),/no-store/)
+  }
   const consulta = async token => {
     const res = await fetch(`${baseUrl}/api/impressoras/monitoramento`, {headers:{Cookie:`salge_session=${token}`}})
     assert.equal(res.status,200);assert.match(res.headers.get('cache-control'),/no-store/)
