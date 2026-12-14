@@ -1,7 +1,27 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import Database from 'better-sqlite3'
-import { obterResumoVisualDashboard } from '../lib/dashboard-resumo.mjs'
+import { obterResumoVisualDashboard, serieComercial } from '../lib/dashboard-resumo.mjs'
+
+test('painel compara 60 dias por empresa e separa faturamento de pedidos e saldo', t => {
+  const db = new Database(':memory:')
+  t.after(() => db.close())
+  db.exec(`CREATE TABLE pedidos(id INTEGER,tenant_id INTEGER,orcamento_status TEXT,status TEXT,data_pedido TEXT,
+    data_conclusao TEXT,valor_total_cobrado REAL,custo_gerencial REAL);
+    CREATE VIEW vw_pedidos_custeados AS SELECT * FROM pedidos;
+    CREATE TABLE recebimentos(pedido_id INTEGER,tenant_id INTEGER,valor REAL,estornado_em TEXT);
+    INSERT INTO pedidos VALUES
+      (1,1,'Aprovado','Finalizado','2026-12-31','2027-01-01',100,120),
+      (2,1,'Aprovado','Fila','2027-01-01',NULL,50,10),
+      (3,1,'Aprovado','Cancelado','2027-01-01',NULL,50,10),
+      (4,2,'Aprovado','Finalizado','2027-01-01',NULL,300,50),
+      (5,1,'Rascunho','Fila','2027-01-01',NULL,500,50);
+    INSERT INTO recebimentos VALUES (2,1,12,NULL),(2,1,20,'2027-01-01'),(2,2,15,NULL),(1,1,105,NULL);`)
+  const serie = serieComercial(db, 1, '2027-01-01')
+  assert.equal(serie.length,60)
+  assert.deepEqual(serie.at(-1),{dia:'2027-01-01',faturamento:100,lucro:-20,pedidos:1,saldo:38})
+  assert.deepEqual(serie.at(-2),{dia:'2026-12-31',faturamento:0,lucro:0,pedidos:1,saldo:0})
+})
 
 function banco(t) {
   const db = new Database(':memory:')

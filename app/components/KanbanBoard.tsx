@@ -23,6 +23,7 @@ import {
 } from "@/app/actions/planejamento";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { CapaProduto } from "./CapaProduto";
 
 interface KanbanBoardProps {
   pedidos: PedidoResumo[];
@@ -117,6 +118,9 @@ export function KanbanBoard({ pedidos }: KanbanBoardProps) {
                         {pedido.tempo_impressao_horas}h
                       </div>
                     </div>
+                    <Link href={`/pedidos/${pedido.id}`} className="sg-job-picture" aria-label={pedido.nome_da_peca}>
+                      <CapaProduto arquivoId={pedido.arquivo_3mf_id}/>
+                    </Link>
                     <Link
                       href={`/pedidos/${pedido.id}`}
                       className="text-sm font-semibold text-foreground leading-tight hover:text-accent"
@@ -273,7 +277,7 @@ export function KanbanBoard({ pedidos }: KanbanBoardProps) {
                           disabled={isPending}
                           className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition disabled:opacity-50
                             ${col.id === "Fila" ? "bg-blue-500/10 text-info hover:bg-blue-500/20" : ""}
-                            ${col.id === "Imprimindo" ? "bg-violet-500/10 text-accent hover:bg-violet-500/20" : ""}
+                            ${col.id === "Imprimindo" ? "bg-accent/10 text-accent hover:bg-accent/20" : ""}
                           `}
                         >
                           {col.id === "Fila" && (

@@ -7,7 +7,7 @@ import { salvarCliente, deletarCliente, type Cliente } from '@/app/actions/clien
 
 const ORIGEM_COLORS: Record<string, string> = {
   Instagram: 'bg-pink-500/15 text-pink-400',
-  Indicacao: 'bg-purple-500/15 text-accent',
+  Indicacao: 'bg-accent/15 text-accent',
   Google: 'bg-blue-500/15 text-info',
   WhatsApp: 'bg-emerald-500/15 text-success',
   Presencial: 'bg-amber-500/15 text-warning',

@@ -11,7 +11,7 @@ import { BAMBU_CA } from '../lib/bambu-ca.mjs'
 import { validarConexaoBambu, lerRelatorioBambu, mesclarRelatorioBambu, mensagemErroBambu } from '../lib/bambu-telemetria.mjs'
 import { criarMonitorBambu } from '../lib/bambu-conexao.mjs'
 import { chaveBambu, cifrarCodigoBambu, decifrarCodigoBambu } from '../lib/bambu-segredos.mjs'
-import { listarConfiguracoesBambu, salvarConfiguracaoBambu, opcoesLotesBambu, vincularLoteBambu, obterVinculoBambu } from '../lib/bambu-repositorio.mjs'
+import { arquivos3mfDoLote, listarConfiguracoesBambu, salvarConfiguracaoBambu, opcoesLotesBambu, vincularLoteBambu, obterVinculoBambu } from '../lib/bambu-repositorio.mjs'
 
 const config = { host: '192.168.1.120', serial: 'FAKEP2S000001', accessCode: 'TEST1234' }
 const packet = value => Buffer.from(JSON.stringify(value))
@@ -139,6 +139,11 @@ function database(t) {
     INSERT INTO lotes_producao VALUES(1,1,1,1,'L01','Potes','Imprimindo',0),(2,1,2,1,'L02','Tampas','Imprimindo',0),(3,2,3,2,'L03','Outro','Planejado',0),(4,1,NULL,1,'L04','Sem máquina','Cancelado',0);
     INSERT INTO filamentos VALUES(1,1000);`)
   db.exec(migrations.find(m=>m.version===34).sql)
+  db.exec(`ALTER TABLE pedidos ADD COLUMN produto_id INTEGER;
+    ALTER TABLE pedidos ADD COLUMN produto_versao_id INTEGER;
+    CREATE TABLE arquivos_producao(id INTEGER PRIMARY KEY, tenant_id INTEGER, pedido_id INTEGER,
+      produto_id INTEGER, produto_versao_id INTEGER, nome_original TEXT, versao INTEGER, extensao TEXT, ativo INTEGER);`)
+  db.exec(migrations.find(m=>m.version===37).sql)
   return db
 }
 
@@ -159,6 +164,32 @@ test('configuração e vínculo isolam empresas e máquinas sem alterar pedido, 
   assert.equal(obterVinculoBambu(db,1,1),null)
   salvarConfiguracaoBambu(db,1,{...input,host:'192.168.1.121'})
   assert.equal(obterVinculoBambu(db,1,1),null)
+})
+
+test('prévia respeita a empresa, o pedido e a ficha técnica e não muda de versão durante a execução', t => {
+  const db = database(t)
+  salvarConfiguracaoBambu(db, 1, { impressoraId: 1, host: config.host, serial: config.serial, codigoCifrado: 'cipher' })
+  db.exec(`UPDATE pedidos SET produto_id=8, produto_versao_id=6 WHERE id=1;
+    INSERT INTO arquivos_producao VALUES
+      (1,1,1,NULL,NULL,'peca.3mf',1,'.3mf',1),
+      (2,2,2,8,6,'outra.3mf',1,'.3mf',1),
+      (3,1,3,8,7,'errada.3mf',1,'.3mf',1),
+      (4,1,3,8,6,'produto.3mf',1,'.3mf',1),
+      (5,1,1,8,6,'antigo.3mf',1,'.3mf',0),
+      (6,1,1,NULL,NULL,'peca.stl',1,'.stl',1);`)
+  assert.deepEqual(arquivos3mfDoLote(db, 1, 1).map(a => a.id), [1, 4])
+  const input = { impressoraId: 1, loteId: 1, referencia: 'Tampas', jobKey: 'job-1' }
+  for (const arquivoId of [2, 3, 5, 6]) {
+    assert.throws(() => vincularLoteBambu(db, 1, { ...input, previa: { arquivoId, plate: 1 } }), /PREVIA_INVALIDA/)
+  }
+  vincularLoteBambu(db, 1, { ...input, previa: { arquivoId: 1, plate: 2 } })
+  db.exec('UPDATE arquivos_producao SET ativo = 0 WHERE id = 1')
+  assert.equal(obterVinculoBambu(db, 1, 1).arquivoId, 1)
+  assert.equal(obterVinculoBambu(db, 1, 1).plate, 2)
+  db.exec('DELETE FROM arquivos_producao WHERE id = 1')
+  assert.equal(obterVinculoBambu(db, 1, 1).arquivoId, null)
+  vincularLoteBambu(db, 1, { ...input, jobKey: 'job-2' })
+  assert.equal(obterVinculoBambu(db, 1, 1).plate, null)
 })
 
 test('impede dois cadastros do mesmo serial na empresa, mantém vínculo original em falha de configuração', t => {

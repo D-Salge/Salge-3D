@@ -33,6 +33,17 @@ O vínculo é explícito e não tenta adivinhar pedidos pelo nome do arquivo. Um
 
 Terminar uma plate não conclui o pedido. A conclusão, as peças aprovadas, os consumos reais, os custos e o estoque continuam pelo fluxo de conferência existente. O monitor não incrementa quantidades nem executa baixas.
 
+## Prévia da peça em impressão
+
+1. Em **Pedido → Arquivos de produção**, envie o projeto `.3mf` do Bambu Studio. Se o arquivo já estiver anexado, use **Ver plates do 3MF** para conferir as imagens sem depender da impressora.
+2. Ao usar **Vincular plate**, selecione o lote. O ERP oferece os projetos ativos desse pedido ou da mesma versão técnica do produto. Um projeto único já vem selecionado.
+3. Confira a imagem antes de salvar. Quando a impressora informa um caminho como `Metadata/plate_2.gcode`, o ERP sugere a plate de mesmo número. Se não informar o número e houver várias miniaturas, escolha a plate manualmente. É possível manter o vínculo sem imagem.
+4. O monitor em **Visão geral**, **Produção** e **Impressoras** mostra a prévia enquanto o vínculo e a leitura estão atuais. Para corrigir a escolha, use **Vincular plate** novamente. Enviar uma versão nova não substitui a imagem em uso. Excluir o arquivo remove a prévia.
+
+A imagem é uma miniatura estática do projeto. O progresso e as temperaturas continuam vindo da impressora. A leitura usa apenas as entradas `Metadata/plate_N.png` ou `Metadata/plate_N_small.png` do arquivo anexado, com limite de 4 MiB por miniatura e resolução de saída de até 600 × 600 px. Arquivos sem essas imagens continuam disponíveis para download.
+
+A migração 37 guarda no vínculo o ID da versão do arquivo e o número da plate, ambos opcionais. Vínculos antigos continuam sem prévia até serem confirmados novamente.
+
 ## Credenciais e restauração
 
 Somente administradores configuram/desativam conexões. Administradores e operadores vinculam plates; visualizadores acompanham os dados. Todas as consultas e alterações do conector usam a empresa da sessão autenticada.

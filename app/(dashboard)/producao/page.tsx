@@ -27,14 +27,14 @@ export default async function ProducaoPage() {
   ])
 
   return (
-    <div className="studio-page mx-auto flex h-full max-w-[1440px] flex-col px-4 py-6 sm:px-6 sm:py-9 lg:px-10">
+    <div className="sg-production studio-page mx-auto flex flex-col">
       <StudioPageHeading eyebrow="Pedidos e máquinas" title="Produção" description="Fila de impressão, plates e planejamento das impressoras." />
-      <BambuMonitor setup={bambuSetup} />
       <ProducaoWorkspace plano={planejamento} pedidos={pedidos} lotes={controleLotes.lotes}
         board={<KanbanBoard pedidos={pedidos} />}
         batches={<LotesProducao lotes={controleLotes.lotes} pedidos={controleLotes.pedidos} impressoras={impressoras.map(({ id, nome }) => ({ id, nome }))} />}
         planning={<PlanejamentoProducao plano={planejamento} />}
       />
+      <BambuMonitor setup={bambuSetup} />
     </div>
   )
 }

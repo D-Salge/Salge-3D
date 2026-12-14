@@ -11,7 +11,7 @@ const CONFIG = {
   orcamento: { label: 'Retomar orçamento', cor: 'text-info bg-blue-400/10' },
   followup: { label: 'Acompanhar orçamento', cor: 'text-info bg-cyan-400/10' },
   pronto: { label: 'Avisar que está pronto', cor: 'text-accent bg-accent/10' },
-  producao: { label: 'Atualizar produção', cor: 'text-accent bg-violet-400/10' },
+  producao: { label: 'Atualizar produção', cor: 'text-accent bg-accent/10' },
   pos_venda: { label: 'Pós-venda', cor: 'text-fuchsia-300 bg-fuchsia-400/10' },
 } as const
 

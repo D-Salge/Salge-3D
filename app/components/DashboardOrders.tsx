@@ -1,10 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import {
   ArrowRight,
   Box,
+  ChevronRight,
   CalendarDays,
   Layers,
   Search,
@@ -54,7 +56,7 @@ function corStatus(pedido: PedidoResumo) {
         : "accent";
 }
 
-export function DashboardOrders({ pedidos }: { pedidos: PedidoResumo[] }) {
+export function DashboardOrders({ pedidos, completo = false }: { pedidos: PedidoResumo[]; completo?: boolean }) {
   const [filtro, setFiltro] = useState<Filtro>("Todos");
   const [busca, setBusca] = useState("");
   const [selecionadoId, setSelecionadoId] = useState<number | null>(null);
@@ -70,189 +72,75 @@ export function DashboardOrders({ pedidos }: { pedidos: PedidoResumo[] }) {
   const selecionado =
     visiveis.find((p) => p.id === selecionadoId) ?? visiveis[0];
 
+  const [aberto, setAberto] = useState(false);
+  const [filtrando, setFiltrando] = useState(false);
+  const [falhas, setFalhas] = useState<number[]>([]);
+  const expandido = completo || filtrando;
+  const linhas = expandido ? visiveis : visiveis.slice(0, 5);
+
   return (
-    <section className="reference-orders" aria-labelledby="pedidos-title">
-      <div className="reference-orders-toolbar">
-        <div>
-          <p className="studio-eyebrow">Seus pedidos</p>
-          <h2 id="pedidos-title">Pedidos recentes</h2>
-        </div>
-        <label className="reference-order-search">
-          <Search size={16} />
-          <span className="sr-only">Buscar nos pedidos recentes</span>
-          <input
-            type="search"
-            value={busca}
-            onChange={(event) => setBusca(event.target.value)}
-            placeholder="Pedido ou cliente..."
-          />
-        </label>
-      </div>
-      <div className="reference-orders-surface">
-        <div className="reference-orders-topline">
-          <span>Acompanhamento</span>
-          <div
-            className="reference-order-filters"
-            role="group"
-            aria-label="Filtrar pedidos recentes"
-          >
-            {filtros.map((item) => (
-              <button
-                type="button"
-                key={item}
-                aria-pressed={filtro === item}
-                onClick={() => setFiltro(item)}
-              >
-                {item}
-                <span>
-                  {pedidos.filter((p) => corresponde(p, item)).length}
-                </span>
-              </button>
-            ))}
-          </div>
-          <Link href="/produtos?aba=vendas" className="reference-orders-all">
-            Ver vendas <ArrowRight size={15} />
-          </Link>
-        </div>
-        {selecionado ? (
-          <div className="reference-orders-grid">
-            <div
-              className="reference-order-list"
-              role="group"
-              aria-label="Selecionar pedido"
-            >
-              {visiveis.map((pedido) => (
-                <button
-                  type="button"
-                  key={pedido.id}
-                  aria-pressed={selecionado.id === pedido.id}
-                  aria-controls="pedido-preview"
-                  onClick={() => setSelecionadoId(pedido.id)}
-                >
-                  <span className="reference-client-avatar" aria-hidden="true">
-                    {pedido.cliente_nome.trim().slice(0, 1).toUpperCase() ||
-                      "C"}
-                  </span>
-                  <span className="reference-order-list-name">
-                    <strong>
-                      {pedido.numero_orcamento ?? `#${pedido.id}`}
-                    </strong>
-                    <small>{pedido.nome_da_peca}</small>
-                  </span>
-                  <span className="reference-order-list-meta">
-                    <strong>{moeda(pedido.valor_total_cobrado)}</strong>
-                    <small>{estado(pedido)}</small>
-                  </span>
-                </button>
-              ))}
-            </div>
-            <article
-              className="reference-order-preview"
-              id="pedido-preview"
-              aria-label={`Prévia do pedido ${selecionado.numero_orcamento ?? selecionado.id}`}
-            >
-              <div className="reference-order-preview-heading">
-                <div>
-                  <p>Detalhes do pedido</p>
-                  <h3>
-                    {selecionado.numero_orcamento ?? `#${selecionado.id}`}
-                  </h3>
-                </div>
-                <span className={`studio-pill ${corStatus(selecionado)}`}>
-                  <i />
-                  {estado(selecionado)}
-                </span>
-              </div>
-              <div className="reference-order-customer">
-                <UserRound size={18} />
-                <div>
-                  <span>Cliente</span>
-                  <strong>{selecionado.cliente_nome}</strong>
-                </div>
-              </div>
-              <div className="reference-order-items">
-                <div>
-                  <Box size={19} />
-                  <span>Peça / produto</span>
-                  <strong>{selecionado.nome_da_peca}</strong>
-                  <small>{selecionado.quantidade} unidade(s)</small>
-                </div>
-                <div>
-                  <Layers size={19} />
-                  <span>Material</span>
-                  <strong>{selecionado.materiais || "Não informado"}</strong>
-                  <small>
-                    {selecionado.impressora_nome || "Impressora não atribuída"}
-                  </small>
-                </div>
-                <div>
-                  <CalendarDays size={19} />
-                  <span>Entrega prevista</span>
-                  <strong>{data(selecionado.data_entrega)}</strong>
-                  <small>
-                    {selecionado.quantidade_entregue} unidade(s) entregue(s)
-                  </small>
-                </div>
-              </div>
-              <div className="reference-order-bottom">
-                <dl>
-                  <div>
-                    <dt>Valor total</dt>
-                    <dd>{moeda(selecionado.valor_total_cobrado)}</dd>
-                  </div>
-                  <div>
-                    <dt>Recebido</dt>
-                    <dd>{moeda(selecionado.total_recebido)}</dd>
-                  </div>
-                  <div>
-                    <dt>
-                      {selecionado.orcamento_status === "Aprovado" &&
-                      selecionado.status !== "Cancelado"
-                        ? "A receber"
-                        : "Saldo estimado"}
-                    </dt>
-                    <dd>
-                      {moeda(
-                        Math.max(
-                          0,
-                          selecionado.valor_total_cobrado -
-                            selecionado.total_recebido,
-                        ),
-                      )}
-                    </dd>
-                  </div>
-                </dl>
-                <Link
-                  href={`/pedidos/${selecionado.id}`}
-                  className="reference-order-open"
-                >
-                  Abrir pedido <ArrowRight size={15} />
-                </Link>
-              </div>
-            </article>
-          </div>
-        ) : (
-          <div className="reference-orders-empty">
-            <Box size={30} />
-            <p>
-              {pedidos.length === 0
-                ? "Cadastre seu primeiro pedido para acompanhar os detalhes por aqui."
-                : "Nenhum pedido recente corresponde a esta busca ou filtro."}
-            </p>
-            <Link href="/orcamentos">
-              Novo orçamento <ArrowRight size={14} />
-            </Link>
-          </div>
-        )}
-        <div className="reference-orders-footer">
-          <span>
-            {visiveis.length} de {pedidos.length} registros recentes
-          </span>
-          <Link href="/orcamentos">
-            Novo orçamento <ArrowRight size={13} />
-          </Link>
+    <section className="sg-panel sg-orders" aria-labelledby="pedidos-title">
+      <div className="sg-between sg-orders-head">
+        <h2 id="pedidos-title">{completo ? "Lista de pedidos" : "Pedidos recentes"}</h2>
+        <div className="sg-actions">
+          {!completo && <button aria-label="Filtrar pedidos recentes" aria-pressed={filtrando} onClick={()=>{
+            setFiltrando(!filtrando); setBusca(""); setFiltro("Todos"); setAberto(false);
+          }}><Search size={16}/></button>}
+          {completo ? <Link href="/produtos?aba=vendas">Ver vendas <ArrowRight size={14}/></Link>
+            : <Link href="/pedidos">Ver todos <ArrowRight size={14}/></Link>}
         </div>
       </div>
+      <div className="sg-order-filters" hidden={!expandido}>
+        <input type="search" value={busca} onChange={e=>setBusca(e.target.value)}
+          placeholder="Pedido, produto ou cliente" aria-label="Buscar nos pedidos desta página"/>
+        <div role="group" aria-label="Filtrar pedidos">
+          {filtros.map(item=><button key={item} aria-pressed={filtro===item}
+            onClick={()=>setFiltro(item)}>{item} <span>{pedidos.filter(p=>corresponde(p,item)).length}</span></button>)}
+        </div>
+      </div>
+      {selecionado ? <>
+        <div className="sg-order-row sg-order-labels" aria-hidden="true">
+          <span>Nº</span><span>Produto</span><span>Cliente</span><span>Status</span><span>Valor</span><span/>
+        </div>
+        {linhas.map(p=>{
+          const id=p.arquivo_3mf_id;
+          const ativa=aberto && selecionado.id===p.id;
+          return <Fragment key={p.id}>
+            <button className="sg-order-row" aria-controls="pedido-preview"
+            aria-expanded={ativa} onClick={()=>{setSelecionadoId(p.id);setAberto(!ativa)}}>
+            <span title={p.numero_orcamento ?? String(p.id)}>{p.numero_orcamento || "#"+p.id}</span>
+            <span><i className="sg-thumb">{id&&!falhas.includes(id)?
+              <Image alt="" src={`/api/arquivos/${id}/previa?plate=capa`} unoptimized width={36} height={36} onError={()=>setFalhas(v=>[...v,id])}/>:
+              <Box size={18}/>}</i><b>{p.nome_da_peca}</b></span>
+            <span>{p.cliente_nome}</span>
+            <span className={`sg-badge ${corStatus(p)}`}>{estado(p)==="Fila"?"Na fila":estado(p)}</span>
+            <span>{moeda(p.valor_total_cobrado)}</span>
+            <ChevronRight size={15}/>
+          </button>
+          {p.id === selecionado.id && <article id="pedido-preview" className="sg-preview" hidden={!aberto} aria-live="polite">
+          <div className="sg-between">
+            <h3>{selecionado.nome_da_peca} · {selecionado.cliente_nome}</h3>
+            <Link href={`/pedidos/${selecionado.id}`}>Abrir pedido <ArrowRight size={15}/></Link>
+          </div>
+          <div className="sg-preview-info">
+            <span><UserRound size={15}/>{selecionado.quantidade} un. · {selecionado.impressora_nome || "Impressora não atribuída"}</span>
+            <span><Layers size={15}/>{selecionado.materiais || "Não informado"}</span>
+            <span><CalendarDays size={15}/>{data(selecionado.data_entrega)} · {selecionado.quantidade_entregue} entregues</span>
+          </div>
+          <dl>
+            <div><dt>Valor total</dt><dd>{moeda(selecionado.valor_total_cobrado)}</dd></div>
+            <div><dt>Recebido</dt><dd>{moeda(selecionado.total_recebido)}</dd></div>
+            <div><dt>{selecionado.orcamento_status==="Aprovado" && selecionado.status!=="Cancelado" ? "A receber" : "Saldo estimado"}</dt>
+              <dd>{moeda(Math.max(0,selecionado.valor_total_cobrado-selecionado.total_recebido))}</dd></div>
+          </dl>
+          </article>}
+          </Fragment>;
+        })}
+      </> : <div className="sg-empty">
+        <Box size={24}/><p>{pedidos.length ? "Nenhum pedido recente corresponde à busca ou ao filtro." : "Cadastre seu primeiro pedido para acompanhar os detalhes por aqui."}</p>
+        <Link href="/orcamentos">Novo orçamento <ArrowRight size={14}/></Link>
+      </div>}
+      {!completo && <Link href="/produtos?aba=vendas" className="sg-sales-link">Vendas por produto <ArrowRight size={14}/></Link>}
     </section>
   );
 }
