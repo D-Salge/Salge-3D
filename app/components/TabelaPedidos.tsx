@@ -13,7 +13,7 @@ import { filtrarPedidos, resumirPedidos } from '@/lib/filtros-pedidos.mjs'
 const STATUS_CONFIG: Record<string, { label: string; dot: string; text: string }> = {
   'Fila':        { label: 'Fila',       dot: 'bg-amber-400',   text: 'text-warning' },
   'Imprimindo':  { label: 'Imprimindo', dot: 'bg-blue-400',    text: 'text-info' },
-  'Acabamento':  { label: 'Acabamento', dot: 'bg-violet-400',  text: 'text-accent' },
+  'Acabamento':  { label: 'Acabamento', dot: 'bg-accent',  text: 'text-accent' },
   'Finalizado':  { label: 'Finalizado', dot: 'bg-accent',   text: 'text-accent/80' },
   'Cancelado':   { label: 'Cancelado',  dot: 'bg-red-400',     text: 'text-destructive' },
 }

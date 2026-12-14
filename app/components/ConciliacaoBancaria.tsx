@@ -172,7 +172,7 @@ export function ConciliacaoBancaria({ lancamentos, candidatos, contas }: {
 
             {item.valor > 0 ? <div className="flex flex-wrap gap-2">
               <button disabled={isPending} onClick={() => classificar(item, 'Aporte')} className="inline-flex h-9 items-center gap-2 rounded-lg bg-blue-500/10 px-3 text-xs text-info"><CircleDollarSign size={13} /> Registrar aporte</button>
-              <button disabled={isPending} onClick={() => classificar(item, 'Pessoal')} className="inline-flex h-9 items-center gap-2 rounded-lg bg-violet-500/10 px-3 text-xs text-accent"><UserRound size={13} /> Entrada pessoal</button>
+              <button disabled={isPending} onClick={() => classificar(item, 'Pessoal')} className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent/10 px-3 text-xs text-accent"><UserRound size={13} /> Entrada pessoal</button>
             </div> : <div className="grid gap-3 sm:grid-cols-[minmax(180px,260px)_auto_auto] sm:items-end">
               <label className="text-[10px] uppercase text-muted-foreground">Categoria da nova despesa
                 <select value={categorias[item.id] ?? 'Outros'} onChange={(event) => setCategorias({ ...categorias, [item.id]: event.target.value as CategoriaDespesa })} className="mt-1 h-9 w-full rounded-lg border border-border bg-background px-2 text-xs">
@@ -180,7 +180,7 @@ export function ConciliacaoBancaria({ lancamentos, candidatos, contas }: {
                 </select>
               </label>
               <button disabled={isPending} onClick={() => classificar(item, 'Despesa')} className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-amber-500/10 px-3 text-xs text-warning"><ReceiptText size={13} /> Criar despesa</button>
-              <button disabled={isPending} onClick={() => classificar(item, 'Pessoal')} className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-violet-500/10 px-3 text-xs text-accent"><UserRound size={13} /> Retirada pessoal</button>
+              <button disabled={isPending} onClick={() => classificar(item, 'Pessoal')} className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-accent/10 px-3 text-xs text-accent"><UserRound size={13} /> Retirada pessoal</button>
             </div>}
           </div>
         })}

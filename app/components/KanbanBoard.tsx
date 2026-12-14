@@ -277,7 +277,7 @@ export function KanbanBoard({ pedidos }: KanbanBoardProps) {
                           disabled={isPending}
                           className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition disabled:opacity-50
                             ${col.id === "Fila" ? "bg-blue-500/10 text-info hover:bg-blue-500/20" : ""}
-                            ${col.id === "Imprimindo" ? "bg-violet-500/10 text-accent hover:bg-violet-500/20" : ""}
+                            ${col.id === "Imprimindo" ? "bg-accent/10 text-accent hover:bg-accent/20" : ""}
                           `}
                         >
                           {col.id === "Fila" && (

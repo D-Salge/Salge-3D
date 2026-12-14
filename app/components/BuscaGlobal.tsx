@@ -24,7 +24,7 @@ const icones: Record<TipoResultadoBusca, typeof ReceiptText> = {
 const cores: Record<TipoResultadoBusca, string> = {
   Pedido: 'bg-accent/10 text-accent',
   Cliente: 'bg-blue-500/10 text-info',
-  Produto: 'bg-violet-500/10 text-accent',
+  Produto: 'bg-accent/10 text-accent',
   Filamento: 'bg-orange-500/10 text-warning',
   Insumo: 'bg-emerald-500/10 text-success',
 }

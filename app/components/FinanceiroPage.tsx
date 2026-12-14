@@ -149,7 +149,7 @@ export function FinanceiroPage({
           <p className="whitespace-nowrap text-xl font-bold tracking-tight text-accent 2xl:text-2xl">{fmtBRL(saldoProjetado)}</p>
         </div>
         <div className="rounded-2xl border border-border bg-card p-5 shadow-2xl">
-          <div className="mb-4 flex items-center gap-3"><div className="flex size-9 items-center justify-center rounded-lg bg-violet-500/10 text-accent"><DollarSign size={18} /></div><span className="text-xs font-medium text-secondary-foreground">Receita por competência</span></div>
+          <div className="mb-4 flex items-center gap-3"><div className="flex size-9 items-center justify-center rounded-lg bg-accent/10 text-accent"><DollarSign size={18} /></div><span className="text-xs font-medium text-secondary-foreground">Receita por competência</span></div>
           <p className="whitespace-nowrap text-xl font-bold tracking-tight text-foreground 2xl:text-2xl">{fmtBRL(resumoRecebimentos.receitaCompetenciaMes)}</p>
         </div>
       </div>
