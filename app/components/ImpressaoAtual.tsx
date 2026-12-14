@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ChevronLeft, ChevronRight, Maximize2, Timer } from "lucide-react";
 import type { ResumoBambu } from "@/lib/bambu-monitor";
 import type { DashboardVisual } from "@/app/actions/dashboard";
-import { Miniatura3mf } from "./Previa3mf";
+import { PreviaImpressao } from "./Previa3mf";
 import { PrinterGlyph } from "./PrinterGlyph";
 
 export function ImpressaoAtual({ bancada, monitores, erro }: {
@@ -36,7 +36,7 @@ export function ImpressaoAtual({ bancada, monitores, erro }: {
     <div className="sg-stage">
       {bancada.length>1 && <button aria-label="Impressora anterior" onClick={()=>setId(bancada[(indice+bancada.length-1)%bancada.length].id)}><ChevronLeft size={18}/></button>}
       <Link href={destino} aria-label={titulo}>
-        {vinculo?.previa ? <Miniatura3mf key={`${atual?.jobKey}-${vinculo.previa.arquivoId}-${vinculo.previa.plate}`} {...vinculo.previa}/>
+        {atual && (vinculo?.previa || atual.previaDireta) ? <PreviaImpressao monitor={atual} compacto/>
           : <PrinterGlyph name={maquina?.nome ?? ""}/>}
       </Link>
       {bancada.length>1 && <button aria-label="Próxima impressora" onClick={()=>setId(bancada[(indice+1)%bancada.length].id)}><ChevronRight size={18}/></button>}
