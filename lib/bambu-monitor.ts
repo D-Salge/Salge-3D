@@ -4,11 +4,12 @@ import { createHash } from "node:crypto";
 import db from "@/lib/db";
 import { criarMonitorBambu } from "@/lib/bambu-conexao.mjs";
 import { criarPreviaBambu } from "@/lib/bambu-previa.mjs";
-import { buscarNuvem } from "@/lib/bambu-cloud.mjs";
+import { buscarNuvem, tarefaAtual } from "@/lib/bambu-cloud.mjs";
 import { chaveBambu, decifrarCodigoBambu } from "@/lib/bambu-segredos.mjs";
 import {
   listarConfiguracoesBambu,
   obterVinculoBambu,
+  salvarCapaVinculada,
 } from "@/lib/bambu-repositorio.mjs";
 
 export interface DadosBambu {
@@ -43,7 +44,8 @@ export interface ResumoBambu {
   dados: DadosBambu;
   vinculo: {
     ativo: boolean;
-    loteId: number;
+    loteId: number | null;
+    capaId: number | null;
     codigo: string;
     referencia: string;
     nome: string;
@@ -152,25 +154,34 @@ export function obterMonitoramentoBambu(tenantId: number): ResumoBambu[] {
       entry.ultimoAcesso = Date.now();
       const snapshot = entry.monitor.snapshot();
       const link = obterVinculoBambu(db, tenantId, config.impressora_id);
+      const previaDireta = entry.previa.atualizar(snapshot, conexao);
+      const ativo = Boolean(link && snapshot.dadosAtuais &&
+        ["RUNNING", "PREPARE", "SLICING", "PAUSE"].includes(snapshot.estado ?? "") &&
+        (link.tarefa ? link.tarefa === tarefaAtual(snapshot.dados) : snapshot.jobKey === link.jobKey));
+      if (ativo && !link.capaId && !link.arquivoId && previaDireta?.estado === "pronta") {
+        const png = entry.previa.imagem(snapshot, previaDireta.id, conexao);
+        if (png) link.capaId = salvarCapaVinculada(db, tenantId, config.impressora_id, link, {
+          png, plate: previaDireta.plate, origem: previaDireta.origem,
+        });
+      }
       return {
         impressoraId: config.impressora_id,
         nome: config.nome,
         ...snapshot,
-        previaDireta: entry.previa.atualizar(snapshot, conexao),
+        previaDireta,
         vinculo: link
           ? {
               loteId: link.loteId,
+              capaId: link.capaId,
               codigo: link.codigo,
               referencia: link.referencia,
               nome: link.nome,
               pedidoId: link.pedidoId,
               pedido: link.pedido,
-              previa: link.arquivoId && link.plate && snapshot.dadosAtuais &&
-                snapshot.jobKey === link.jobKey &&
-                ["RUNNING", "PREPARE", "SLICING", "PAUSE"].includes(snapshot.estado ?? "")
+              previa: link.arquivoId && link.plate && ativo
                 ? { arquivoId: link.arquivoId, plate: link.plate }
                 : null,
-              ativo: snapshot.dadosAtuais && link.jobKey === snapshot.jobKey,
+              ativo,
             }
           : null,
       } as ResumoBambu;

@@ -483,6 +483,12 @@ async function executarTestesBambu(baseUrl, db, dados, actions) {
     .run(dados.tenantA,impressora.id,'192.168.1.120','FAKEP2S000001',fakeCipher)
   const anonimo = await fetch(`${baseUrl}/api/impressoras/monitoramento`)
   assert.equal(anonimo.status,401)
+  const capa = db.prepare(`INSERT INTO pedido_capas_bambu(tenant_id,pedido_id,origem,plate,png)
+    VALUES(?,?,'cloud',1,?)`).run(dados.tenantA,dados.pedidoAdministrador,Buffer.from('miniatura')).lastInsertRowid
+  const lerCapa = token => fetch(`${baseUrl}/api/impressoras/monitoramento?capaPedido=${capa}`,
+    {headers: token ? { Cookie: `salge_session=${token}` } : {}})
+  assert.equal((await lerCapa()).status,401)
+  assert.equal((await lerCapa(dados.sessoes.adminB)).status,404)
   const cloudUrl = `${baseUrl}/api/impressoras/monitoramento?historico=`
   const cloudGet = (qual, token) => fetch(cloudUrl + qual, {headers: token ? { Cookie: `salge_session=${token}` } : {}})
   db.prepare("INSERT INTO bambu_cloud(tenant_id,conexao,token_cifrado) VALUES(?, 'sessaoTeste', 'segredoCloud')").run(dados.tenantA)
@@ -500,6 +506,8 @@ async function executarTestesBambu(baseUrl, db, dados, actions) {
   const resposta = await sair(dados.sessoes.adminA)
   assert.doesNotMatch(await resposta.text(),/segredoCloud|sessaoTeste/)
   assert.equal((await cloudGet(codigo,dados.sessoes.adminA)).status,404)
+  assert.equal(await (await lerCapa(dados.sessoes.adminA)).text(),'miniatura')
+  db.prepare('DELETE FROM pedido_capas_bambu WHERE id=?').run(capa)
   const urlImagem = `${baseUrl}/api/impressoras/monitoramento?impressora=${impressora.id}&previa=00000000-0000-0000-0000-000000000000`
   assert.equal((await fetch(urlImagem)).status,401)
   for (const token of [dados.sessoes.adminA, dados.sessoes.adminB]) {

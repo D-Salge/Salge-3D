@@ -35,6 +35,7 @@ export interface ProdutoVersaoHistorico {
 
 export interface ProdutoCatalogo {
   arquivo_3mf_id?: number | null
+  capa_produto_id?: number | null
   id: number
   codigo: string
   nome: string
@@ -101,6 +102,8 @@ export async function getCatalogoDados(): Promise<CatalogoDados> {
 
   const produtos = db.prepare(`
     SELECT pc.id, pc.codigo, pc.nome, pc.categoria, pc.descricao,
+      (SELECT cp.id FROM pedido_capas_bambu cp WHERE cp.tenant_id=pc.tenant_id
+        AND cp.produto_id=pc.id AND cp.produto_versao_id=pv.id ORDER BY cp.id DESC LIMIT 1) AS capa_produto_id,
       (SELECT a.id FROM arquivos_producao a WHERE a.tenant_id = pc.tenant_id
         AND a.produto_id = pc.id AND a.produto_versao_id = pv.id
         AND a.ativo = 1 AND a.extensao = '.3mf' ORDER BY a.id DESC LIMIT 1) AS arquivo_3mf_id,

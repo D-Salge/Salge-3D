@@ -4,7 +4,8 @@ import db from "@/lib/db";
 import { exigirPerfil, exigirSessao } from "@/lib/session";
 import { registrarAuditoria } from "@/lib/auditoria";
 import { validarConexaoBambu } from "@/lib/bambu-telemetria.mjs";
-import { listarPlates3mf } from "@/lib/previa-3mf.mjs";
+import { extrairPrevia3mf } from "@/lib/previa-3mf.mjs";
+import { tarefaAtual } from "@/lib/bambu-cloud.mjs";
 import {
   chaveBambu,
   cifrarCodigoBambu,
@@ -16,6 +17,8 @@ import {
   opcoesLotesBambu,
   salvarConfiguracaoBambu,
   vincularLoteBambu,
+  obterVinculoBambu,
+  salvarCapaVinculada,
 } from "@/lib/bambu-repositorio.mjs";
 import {
   desconectarMonitorBambu,
@@ -32,6 +35,7 @@ const mensagens: Record<string, string> = {
   SERIAL_JA_VINCULADO:
     "Esse número de série já está configurado em outra impressora.",
   LOTE_INVALIDO: "Selecione um lote ativo deste pedido e desta impressora.",
+  PEDIDO_INVALIDO: "Confira se o pedido está imprimindo na máquina selecionada.",
   PREVIA_INVALIDA: "Confira o arquivo e a plate ou vincule sem prévia.",
   UNAUTHORIZED: "Faça login novamente.",
   FORBIDDEN: "Seu perfil não permite essa alteração.",
@@ -165,14 +169,17 @@ export async function getLotesParaMonitorBambu(impressoraId: number) {
 
 export async function vincularImpressaoBambu(input: {
   impressoraId: number;
-  loteId: number;
+  loteId?: number;
+  pedidoId?: number;
   referencia: string;
   jobKey: string;
   previa?: { arquivoId: number; plate: number } | null;
 }) {
   try {
     const session = await exigirPerfil(["admin", "operador"]);
-    if (!idValido(input.impressoraId) || !idValido(input.loteId))
+    if (!idValido(input.impressoraId) || (input.pedidoId != null
+      ? !idValido(input.pedidoId) || input.loteId != null || input.previa != null
+      : !idValido(input.loteId ?? 0)))
       throw new Error("LOTE_INVALIDO");
     if (
       typeof input.referencia !== "string" ||
@@ -183,6 +190,7 @@ export async function vincularImpressaoBambu(input: {
         success: false,
         message: "Informe a plate e a execução (até 120 caracteres).",
       };
+    let manual: Buffer | null = null;
     if (input.previa != null) {
       const { arquivoId, plate } = input.previa;
       if (!idValido(arquivoId) || !idValido(plate) ||
@@ -190,14 +198,14 @@ export async function vincularImpressaoBambu(input: {
             .some((a: { id: number }) => a.id === arquivoId)) throw new Error("PREVIA_INVALIDA");
       const arquivo = db.prepare("SELECT conteudo FROM arquivos_producao WHERE tenant_id = ? AND id = ?")
         .get(session.tenantId, arquivoId) as { conteudo: Buffer } | undefined;
-      if (!arquivo || !(await listarPlates3mf(arquivo.conteudo)).includes(plate))
-        throw new Error("PREVIA_INVALIDA");
+      manual = arquivo ? await extrairPrevia3mf(arquivo.conteudo, plate) : null;
+      if (!manual) throw new Error("PREVIA_INVALIDA");
     }
     const current = obterMonitoramentoBambu(session.tenantId).find(
       (c) => c.impressoraId === input.impressoraId,
     );
     if (
-      !current?.dadosAtuais ||
+      !current?.dadosAtuais || !current.jobKey ||
       current.jobKey !== input.jobKey ||
       !["RUNNING", "PREPARE", "SLICING", "PAUSE"].includes(current.estado ?? "")
     )
@@ -206,19 +214,29 @@ export async function vincularImpressaoBambu(input: {
         message:
           "A impressão ou a conexão mudou. Atualize o painel e vincule a impressão atual.",
       };
-    vincularLoteBambu(db, session.tenantId, {
-      ...input,
-      referencia: input.referencia.trim(),
-    });
-    registrarAuditoria(db, {
-      tenantId: session.tenantId,
-      usuarioId: session.usuarioId,
-      entidade: "Impressora",
-      entidadeId: input.impressoraId,
-      acao: "VINCULAR_MONITOR_BAMBU",
-      descricao: "Impressão vinculada a um lote para acompanhamento.",
-      detalhes: { loteId: input.loteId, referencia: input.referencia.trim() },
-    });
+    if (input.pedidoId && current.vinculo?.ativo)
+      return { success: false, message: "Esta execução já tem um vínculo ativo. Atualize o Kanban." };
+    db.transaction(() => {
+      vincularLoteBambu(db, session.tenantId, {
+        ...input, tarefa: tarefaAtual(current.dados), referencia: input.referencia.trim(),
+      });
+      if (manual && input.previa) {
+        const link = obterVinculoBambu(db, session.tenantId, input.impressoraId);
+        salvarCapaVinculada(db, session.tenantId, input.impressoraId, link,
+          { png: manual, plate: input.previa.plate, origem: "manual" });
+      }
+      registrarAuditoria(db, {
+        tenantId: session.tenantId, usuarioId: session.usuarioId,
+        entidade: "Impressora", entidadeId: input.impressoraId,
+        acao: "VINCULAR_MONITOR_BAMBU",
+        descricao: "Impressão vinculada para acompanhamento e registro da imagem.",
+        detalhes: { loteId: input.loteId, pedidoId: input.pedidoId, referencia: input.referencia.trim() },
+      });
+    }).immediate();
+    // Arquiva já na confirmação se a capa chegou. Se ainda estiver baixando,
+    // o monitor fará a cópia na primeira leitura com a imagem disponível.
+    obterMonitoramentoBambu(session.tenantId);
+    revalidatePath("/producao");
     return {
       success: true,
       message:

@@ -48,7 +48,13 @@ O conector usa MQTT/TLS na porta 8883 com autenticação local, validação dos 
 2. Com dados atuais e uma impressão ativa, clique em **Vincular plate** no monitoramento.
 3. Selecione um lote ativo atribuído à mesma impressora (ou ainda sem máquina) e identifique a plate/execução, por exemplo `Tampas · Plate 2 · Execução 1`.
 
-O vínculo é explícito e não tenta adivinhar pedidos pelo nome do arquivo. Uma nova impressão, reconexão ou reinício do servidor exige confirmar novamente o vínculo. O vínculo anterior pode continuar visível como referência, mas não será identificado como ativo.
+O vínculo é explícito. Cada nova impressão exige confirmação. Após reconexão ou reinício do servidor, o ERP retoma o acompanhamento se a impressora ainda informar o mesmo identificador de tarefa da nuvem. Sem esse identificador, confirme o vínculo de novo.
+
+### Imagem e progresso no Kanban
+
+Em **Produção → Pedidos**, atribua a impressora ao pedido aprovado e coloque-o em **Imprimindo**. Quando houver uma execução ao vivo sem vínculo, clique em **Vincular impressão** no cartão. Confira o nome do arquivo e confirme. O botão dispensa a criação de lote. O vínculo por plate também alimenta o cartão. A porcentagem e o tempo restante aparecem enquanto houver leitura atual da execução vinculada.
+
+A migração 39 preserva os vínculos existentes e permite guardar a miniatura PNG no pedido. Mantenha o painel aberto até a imagem aparecer. O ERP guarda a cópia na primeira leitura com prévia disponível ou ao confirmar uma plate manual. A imagem mais recente do pedido permanece em Acabamento e Finalizado, inclusive após a limpeza do histórico da nuvem ou a exclusão do arquivo original. Na ausência de imagem própria, o cartão tenta o 3MF cadastrado e depois a última capa da mesma empresa, produto e versão. Sem cadastro de produto, a imagem fica restrita ao pedido.
 
 Terminar uma plate não conclui o pedido. A conclusão, as peças aprovadas, os consumos reais, os custos e o estoque continuam pelo fluxo de conferência existente. O monitor não incrementa quantidades nem executa baixas.
 

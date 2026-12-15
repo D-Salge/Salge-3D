@@ -147,6 +147,19 @@ body:has(.sg-drawer[open]) {overflow:hidden}
 .erp-workspace .ops-job-card select {min-width:0}
 .sg-job-picture,.erp-workspace .ops-product-visual {display:grid;place-items:center;background:radial-gradient(ellipse,var(--sg-tint),var(--sg-well));color:var(--sg-link);border-radius:10px}
 .sg-job-picture {margin:10px 0;height:108px}
+.sg-job-live,.sg-job-link {margin-top:10px;font-size:12px;line-height:1.5;color:var(--muted-foreground)}
+.sg-job-live>div:first-child,.sg-job-link>div,.sg-job-link button,.sg-job-live>span {display:flex;align-items:center;gap:6px}
+.sg-job-live>div:first-child {justify-content:space-between;color:var(--foreground)}
+.sg-job-live b,.sg-job-link button:first-child {color:var(--sg-link)}
+.sg-job-live .sg-track {margin:6px 0}
+.sg-job-live .sg-track i {transition:width .3s ease}
+.sg-job-live>span {font-size:11px;font-variant-numeric:tabular-nums}
+.sg-job-link p {overflow-wrap:anywhere;margin-bottom:6px}
+.sg-job-link [role=alert] {color:var(--destructive)}
+.sg-job-link button {border-radius:7px;padding:6px 9px;cursor:pointer}
+.sg-job-link button:first-child {background:var(--sg-tint)}
+.sg-job-link button:hover {color:var(--foreground);background:var(--muted)}
+.sg-job-link button:disabled {opacity:.6;cursor:wait}
 .sg-cover {height:104px;max-width:100%;object-fit:contain}
 .sg-production .ops-workspace {display:flex;flex-direction:column;min-width:0}
 .sg-production .ops-production-overview {order:2;margin-top:12px}
