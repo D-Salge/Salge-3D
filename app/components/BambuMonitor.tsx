@@ -53,6 +53,7 @@ const tempo = (n: number | undefined) =>
 
 export const LeiturasKanban = createContext<{
   monitores: ResumoBambu[];
+  iniciando: number[];
   podeVincular: boolean;
   atualizar: () => Promise<void>;
 } | null>(null);
@@ -80,7 +81,7 @@ export function BambuMonitor({ setup, bancada, children }: {
   const [referencia, setReferencia] = useState("");
   const [pending, startTransition] = useTransition();
   const ultimaConsulta = useRef(0);
-  const atualizar = useCallback(async (signal?: AbortSignal) => {
+  const consultar = useCallback(async (signal?: AbortSignal) => {
     const numero = ++ultimaConsulta.current;
     try {
       const response = await fetch("/api/impressoras/monitoramento", {
@@ -93,12 +94,13 @@ export function BambuMonitor({ setup, bancada, children }: {
             ? "Sessão expirada. Entre novamente no ERP."
             : "Não foi possível atualizar o monitoramento.",
         );
-      const data = await response.json();
+      const data: { impressoras: ResumoBambu[]; cloud: EstadoCloud } = await response.json();
       if (signal?.aborted || numero !== ultimaConsulta.current) return;
       setMonitors(data.impressoras);
       setCloud(data.cloud);
       setErro("");
       setCarregando(false);
+      return data.impressoras.some(m => m.conexao === "Conectando" || m.conexao === "Aguardando dados");
     } catch (e) {
       if (signal?.aborted || numero !== ultimaConsulta.current) return;
       setErro(
@@ -109,29 +111,37 @@ export function BambuMonitor({ setup, bancada, children }: {
       setCarregando(false);
     }
   }, []);
+  async function atualizar() { await consultar(); }
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
-    let cancelado = false;
-    async function poll() {
-      if (!document.hidden) await atualizar(controller.signal);
-      if (!cancelado) timer = setTimeout(poll, 5000);
+    let ciclo = 0;
+    async function poll(atual: number, tentativa = 0) {
+      if (document.hidden) return;
+      const aguardando = await consultar(controller.signal);
+      if (controller.signal.aborted || atual !== ciclo) return;
+      // Em uma conexão nova, busque as primeiras leituras sem esperar 5 s.
+      // Uma impressora desligada não deve acelerar as consultas indefinidamente.
+      const intervalo = aguardando && tentativa < 4 ? 750 : 5000;
+      timer = setTimeout(() => void poll(atual, tentativa + 1), intervalo);
     }
-    void poll();
+    void poll(ciclo);
     function visibilidade() {
+      clearTimeout(timer);
+      ciclo++;
       if (document.hidden) {
         ultimaConsulta.current++;
+        setCarregando(true);
         setMonitors([]);
-      } else void atualizar(controller.signal);
+      } else void poll(ciclo);
     }
     document.addEventListener("visibilitychange", visibilidade);
     return () => {
       document.removeEventListener("visibilitychange", visibilidade);
-      cancelado = true;
       controller.abort();
       clearTimeout(timer);
     };
-  }, [atualizar]);
+  }, [consultar]);
 
   function configurar(id?: number) {
     const config = setup?.configuracoes.find((c) => c.impressoraId === id);
@@ -209,6 +219,7 @@ export function BambuMonitor({ setup, bancada, children }: {
   return (
     <>
     {children && <LeiturasKanban.Provider value={{
+      iniciando: carregando ? setup?.configuracoes.map(c => c.impressoraId) ?? [] : [],
       monitores: erro ? [] : monitors, podeVincular: !!setup?.podeVincular, atualizar,
     }}>{children}</LeiturasKanban.Provider>}
     <section className="bambu-panel" aria-label="Monitoramento Bambu Lab">

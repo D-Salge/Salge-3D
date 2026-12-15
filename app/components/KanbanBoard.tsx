@@ -13,6 +13,7 @@ import {
   Clock3,
   Flag,
   Link2,
+  Loader2,
   PackageCheck,
   Play,
 } from "lucide-react";
@@ -171,6 +172,10 @@ export function KanbanBoard({ pedidos }: KanbanBoardProps) {
                 const vinculados = ativos.filter(m => m.vinculo?.ativo && m.vinculo.pedidoId === pedido.id);
                 const maquina = ativos.find(m => m.impressoraId === pedido.impressora_id);
                 const aoVivo = pedido.status === "Imprimindo" && vinculados.length > 0;
+                const impressora = monitores.find(m => m.impressoraId === pedido.impressora_id);
+                const aguardando = pedido.status === "Imprimindo" && !aoVivo && pedido.impressora_id != null &&
+                  (leituras?.iniciando.includes(pedido.impressora_id) || impressora?.conexao === "Conectando" ||
+                    impressora?.conexao === "Aguardando dados");
                 return (
                 <div key={pedido.id} className="ops-job-card">
                   <div>
@@ -183,7 +188,9 @@ export function KanbanBoard({ pedidos }: KanbanBoardProps) {
                         {duracao(pedido.tempo_impressao_horas * 60)}
                       </div>
                     </div>
-                    <Link href={`/pedidos/${pedido.id}`} className="sg-job-picture" aria-label={pedido.nome_da_peca}>
+                    <Link href={`/pedidos/${pedido.id}`}
+                      className={pedido.status === "Imprimindo" ? "sg-job-picture sg-job-printing" : "sg-job-picture"}
+                      aria-label={pedido.nome_da_peca}>
                       <CapaProduto arquivoId={pedido.arquivo_3mf_id} capaId={pedido.capa_id}
                         capaProdutoId={pedido.capa_produto_id}/>
                     </Link>
@@ -196,7 +203,11 @@ export function KanbanBoard({ pedidos }: KanbanBoardProps) {
                     <p className="mt-0.5 text-xs text-muted-foreground">
                       {pedido.cliente_nome}
                     </p>
-                    {!aoVivo && <p className="mt-1 text-[10px] text-muted-foreground">
+                    {aguardando && <p className="sg-job-wait" role="status">
+                      <Loader2 size={13} aria-hidden="true" className="motion-safe:animate-spin"/>
+                      Aguardando dados da {pedido.impressora_nome || "impressora"}…
+                    </p>}
+                    {!aoVivo && !aguardando && <p className="mt-1 text-[10px] text-muted-foreground">
                       {pedido.impressora_nome || "Impressora não atribuída"}
                     </p>}
                     {aoVivo && vinculados.map(m => <Progresso monitor={m} key={m.impressoraId}/>)}

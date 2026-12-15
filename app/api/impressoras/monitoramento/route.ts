@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSessaoAtual } from "@/lib/session";
 import db from "@/lib/db";
 import { estadoCloud, listarHistorico } from "@/lib/bambu-cloud.mjs";
+import { enquadrarCapa } from "@/lib/enquadrar-capa.mjs";
 import { obterImagemBambu, obterMonitoramentoBambu } from "@/lib/bambu-monitor";
 
 export const runtime = "nodejs";
@@ -19,7 +20,8 @@ export async function GET(request: Request) {
     const capa = db.prepare("SELECT png FROM pedido_capas_bambu WHERE tenant_id=? AND id=?")
       .get(session.tenantId, id) as { png: Buffer } | undefined;
     if (!capa) return new Response(null, { status: 404, headers });
-    return new Response(new Uint8Array(capa.png), { headers: { ...headers, "Content-Type": "image/png" } });
+    const png = params.get("enquadrar") === "1" ? await enquadrarCapa(capa.png) : capa.png;
+    return new Response(new Uint8Array(png), { headers: { ...headers, "Content-Type": "image/png" } });
   }
   if (params.has("historico")) {
     const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
