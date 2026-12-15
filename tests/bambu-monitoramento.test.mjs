@@ -11,7 +11,7 @@ import { BAMBU_CA } from '../lib/bambu-ca.mjs'
 import { validarConexaoBambu, lerRelatorioBambu, mesclarRelatorioBambu, mensagemErroBambu } from '../lib/bambu-telemetria.mjs'
 import { criarMonitorBambu } from '../lib/bambu-conexao.mjs'
 import { chaveBambu, cifrarCodigoBambu, decifrarCodigoBambu } from '../lib/bambu-segredos.mjs'
-import { arquivos3mfDoLote, listarConfiguracoesBambu, salvarConfiguracaoBambu, opcoesLotesBambu, vincularLoteBambu, obterVinculoBambu } from '../lib/bambu-repositorio.mjs'
+import { arquivos3mfDoLote, listarConfiguracoesBambu, salvarConfiguracaoBambu, opcoesLotesBambu, vincularLoteBambu, obterVinculoBambu, salvarCapaVinculada } from '../lib/bambu-repositorio.mjs'
 
 const config = { host: '192.168.1.120', serial: 'FAKEP2S000001', accessCode: 'TEST1234' }
 const packet = value => Buffer.from(JSON.stringify(value))
@@ -144,8 +144,38 @@ function database(t) {
     CREATE TABLE arquivos_producao(id INTEGER PRIMARY KEY, tenant_id INTEGER, pedido_id INTEGER,
       produto_id INTEGER, produto_versao_id INTEGER, nome_original TEXT, versao INTEGER, extensao TEXT, ativo INTEGER);`)
   db.exec(migrations.find(m=>m.version===37).sql)
+  db.exec('ALTER TABLE pedidos ADD COLUMN impressora_id INTEGER')
+  db.exec(migrations.find(m=>m.version===39).sql)
   return db
 }
+
+test('Kanban confirma a máquina e preserva uma capa por vínculo, restrita ao produto e versão da empresa', t => {
+  const db = database(t)
+  salvarConfiguracaoBambu(db,1,{impressoraId:1,host:config.host,serial:config.serial,codigoCifrado:'cipher'})
+  const entrada = {impressoraId:1,pedidoId:1,referencia:'Arquivo',jobKey:'job1',tarefa:'123'}
+  db.exec(`UPDATE pedidos SET produto_id=8,produto_versao_id=6,impressora_id=2;
+    INSERT INTO pedidos(id,tenant_id,produto_id,produto_versao_id,status)
+    VALUES (3,1,8,6,'Na fila'),(4,1,8,7,'Na fila'),(5,1,NULL,NULL,'Na fila')`)
+  for (const pedidoId of [1,2,3]) assert.throws(()=>vincularLoteBambu(db,1,{...entrada,pedidoId}),/PEDIDO_INVALIDO/)
+  db.exec('UPDATE pedidos SET impressora_id=1')
+  for (const pedidoId of [2,3]) assert.throws(()=>vincularLoteBambu(db,1,{...entrada,pedidoId}),/PEDIDO_INVALIDO/)
+  vincularLoteBambu(db,1,entrada)
+  const link = obterVinculoBambu(db,1,1)
+  assert.equal(link.tarefa,'123')
+  assert.equal(link.loteId,null)
+  const salvar = () => salvarCapaVinculada(db,1,1,link,{png:Buffer.from('png'),plate:1,origem:'cloud'})
+  const id = salvar()
+  assert.ok(id)
+  assert.equal(salvar(),id)
+  vincularLoteBambu(db,1,{...entrada,jobKey:'job2',tarefa:'124'})
+  assert.equal(salvar(),null)
+  db.exec("UPDATE pedidos SET status='Finalizado' WHERE id=1")
+  assert.deepEqual(db.prepare('SELECT capa_id,capa_produto_id FROM vw_capas_pedidos ORDER BY pedido_id').raw().all(),
+    [[id,id],[null,null],[null,id],[null,null],[null,null]])
+  db.exec("UPDATE pedidos SET status='Cancelado' WHERE id=1")
+  assert.equal(obterVinculoBambu(db,1,1),null)
+  assert.equal(db.prepare('SELECT count(*) FROM pedido_capas_bambu').pluck().get(),1)
+})
 
 test('configuração e vínculo isolam empresas e máquinas sem alterar pedido, custos ou estoque', t => {
   const db=database(t), input={impressoraId:1,host:config.host,serial:config.serial,codigoCifrado:'cipher'}

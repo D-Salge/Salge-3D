@@ -5,13 +5,14 @@
  * Quadro Kanban interativo para gerenciar o status de produção.
  */
 
-import { useTransition } from "react";
+import { useContext, useEffect, useState, useTransition } from "react";
 import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock3,
   Flag,
+  Link2,
   PackageCheck,
   Play,
 } from "lucide-react";
@@ -24,6 +25,9 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CapaProduto } from "./CapaProduto";
+import { LeiturasKanban } from "./BambuMonitor";
+import { vincularImpressaoBambu } from "@/app/actions/bambu";
+import type { ResumoBambu } from "@/lib/bambu-monitor";
 
 interface KanbanBoardProps {
   pedidos: PedidoResumo[];
@@ -36,9 +40,66 @@ const COLUNAS = [
   { id: "Finalizado", label: "Finalizado", dot: "bg-success" },
 ];
 
+function duracao(minutos: number) {
+  const total = Math.max(0, Math.round(minutos));
+  const horas = Math.floor(total / 60);
+  return horas ? `${horas}h ${String(total % 60).padStart(2, "0")}min` : `${total} min`;
+}
+
+function Progresso({ monitor }: { monitor: ResumoBambu }) {
+  const { progresso, minutosRestantes } = monitor.dados;
+  const pausa = monitor.estado === "PAUSE";
+  return <div className="sg-job-live">
+    <div><span>{monitor.nome} · {pausa ? "Pausada" : monitor.estadoTexto}</span>
+      <b>{progresso != null ? `${Math.round(progresso)}%` : "—"}</b>
+    </div>
+    {progresso != null && <div className="sg-track" role="progressbar" aria-label={`Impressão em ${monitor.nome}`}
+      aria-valuenow={progresso} aria-valuemin={0} aria-valuemax={100}><i style={{width: progresso + "%"}}/></div>}
+    <span><Clock3 size={12}/>{minutosRestantes != null ? `Restam ${duracao(minutosRestantes)}` : "Tempo restante indisponível"}</span>
+  </div>;
+}
+
+function VincularCartao({ pedido, monitor }: { pedido: PedidoResumo; monitor: ResumoBambu }) {
+  const leituras = useContext(LeiturasKanban);
+  const [confirmando, setConfirmando] = useState(false);
+  const [enviando, setEnviando] = useState(false);
+  const [erro, setErro] = useState("");
+  async function salvar() {
+    if (!monitor.jobKey || !leituras || enviando) return;
+    setEnviando(true);
+    try {
+      const r = await vincularImpressaoBambu({
+        pedidoId: pedido.id, impressoraId: monitor.impressoraId, jobKey: monitor.jobKey,
+        referencia: (monitor.dados.arquivo || monitor.nome).slice(0,120),
+      });
+      if (!r.success) setErro(r.message);
+      await leituras.atualizar();
+    } catch { setErro("Não foi possível confirmar a impressão. Atualize e tente de novo."); }
+    finally { setEnviando(false); }
+  }
+  return <div className="sg-job-link">
+    {!confirmando ? <button onClick={()=>setConfirmando(true)}><Link2 size={14}/> Vincular impressão</button> :
+      <>
+        <p>Salvar a imagem de <strong>{monitor.dados.arquivo || monitor.nome}</strong> no pedido #{pedido.id} e acompanhar a impressão?</p>
+        {erro && <p role="alert">{erro}</p>}
+        <div><button disabled={enviando} onClick={salvar}>{enviando ? "Vinculando…" : "Confirmar"}</button>
+        <button disabled={enviando} onClick={()=>setConfirmando(false)}>Cancelar</button></div>
+      </>}
+  </div>;
+}
+
 export function KanbanBoard({ pedidos }: KanbanBoardProps) {
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
+  const leituras = useContext(LeiturasKanban);
+  const monitores = leituras?.monitores ?? [];
+  const ativos = monitores.filter(m => m.dadosAtuais && m.jobKey &&
+    ["RUNNING","PAUSE","PREPARE","SLICING"].includes(m.estado ?? ""));
+  const novasCapas = monitores.some(m => m.vinculo?.capaId && pedidos.some(p =>
+    p.id === m.vinculo?.pedidoId && (p.capa_id ?? 0) < m.vinculo.capaId!));
+  useEffect(() => {
+    if (novasCapas) router.refresh();
+  }, [novasCapas, router]);
 
   function handleAvancarStatus(pedidoId: number, statusAtual: string) {
     let proximo = "";
@@ -106,7 +167,11 @@ export function KanbanBoard({ pedidos }: KanbanBoardProps) {
                 <span className="text-xs">Nenhum pedido</span>
               </div>
             ) : (
-              col.items.map((pedido) => (
+              col.items.map((pedido) => {
+                const vinculados = ativos.filter(m => m.vinculo?.ativo && m.vinculo.pedidoId === pedido.id);
+                const maquina = ativos.find(m => m.impressoraId === pedido.impressora_id);
+                const aoVivo = pedido.status === "Imprimindo" && vinculados.length > 0;
+                return (
                 <div key={pedido.id} className="ops-job-card">
                   <div>
                     <div className="mb-1 flex items-center justify-between">
@@ -115,11 +180,12 @@ export function KanbanBoard({ pedidos }: KanbanBoardProps) {
                       </span>
                       <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
                         <Clock3 size={11} />
-                        {pedido.tempo_impressao_horas}h
+                        {duracao(pedido.tempo_impressao_horas * 60)}
                       </div>
                     </div>
                     <Link href={`/pedidos/${pedido.id}`} className="sg-job-picture" aria-label={pedido.nome_da_peca}>
-                      <CapaProduto arquivoId={pedido.arquivo_3mf_id}/>
+                      <CapaProduto arquivoId={pedido.arquivo_3mf_id} capaId={pedido.capa_id}
+                        capaProdutoId={pedido.capa_produto_id}/>
                     </Link>
                     <Link
                       href={`/pedidos/${pedido.id}`}
@@ -130,9 +196,12 @@ export function KanbanBoard({ pedidos }: KanbanBoardProps) {
                     <p className="mt-0.5 text-xs text-muted-foreground">
                       {pedido.cliente_nome}
                     </p>
-                    <p className="mt-1 text-[10px] text-muted-foreground">
+                    {!aoVivo && <p className="mt-1 text-[10px] text-muted-foreground">
                       {pedido.impressora_nome || "Impressora não atribuída"}
-                    </p>
+                    </p>}
+                    {aoVivo && vinculados.map(m => <Progresso monitor={m} key={m.impressoraId}/>)}
+                    {!aoVivo && pedido.status === "Imprimindo" && maquina && !maquina.vinculo?.ativo && leituras?.podeVincular &&
+                      <VincularCartao pedido={pedido} monitor={maquina} key={maquina.jobKey}/>}
                     <div className="mt-3 flex items-center gap-2">
                       <Flag
                         size={11}
@@ -295,7 +364,8 @@ export function KanbanBoard({ pedidos }: KanbanBoardProps) {
                     </div>
                   )}
                 </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>

@@ -142,6 +142,7 @@ export interface ParcelaPedido {
 }
 
 export interface PedidoDetalhes {
+  capa_id?: number | null
   id: number
   numero_orcamento: string
   nome_da_peca: string
@@ -638,6 +639,8 @@ export async function getPedidoDetalhes(pedidoId: number): Promise<PedidoDetalhe
 
   const pedido = db.prepare(`
     SELECT p.*, c.nome AS cliente_nome, c.telefone AS cliente_telefone,
+      (SELECT cp.id FROM pedido_capas_bambu cp WHERE cp.tenant_id=p.tenant_id
+        AND cp.pedido_id=p.id ORDER BY cp.id DESC LIMIT 1) AS capa_id,
       c.email AS cliente_email, imp.nome AS impressora_nome,
       COALESCE((SELECT SUM(r.valor) FROM recebimentos r
         WHERE r.pedido_id = p.id AND r.estornado_em IS NULL), 0) AS total_recebido,

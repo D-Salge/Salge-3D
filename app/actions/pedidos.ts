@@ -150,6 +150,9 @@ export interface ActionResult {
 
 export interface PedidoResumo {
   arquivo_3mf_id?: number | null
+  capa_id?: number | null
+  capa_produto_id?: number | null
+  impressora_id?: number | null
   id: number
   nome_da_peca: string
   cliente_nome: string
@@ -394,7 +397,7 @@ export async function getPedidosRecentes(limite = 20, inicio = 0): Promise<Pedid
   return db
     .prepare(
       `SELECT
-         p.id,
+         p.id, p.impressora_id, capas.capa_id, capas.capa_produto_id,
          (SELECT a.id FROM arquivos_producao a
           WHERE a.tenant_id = p.tenant_id AND a.ativo = 1 AND a.extensao = '.3mf'
             AND (a.pedido_id = p.id OR (a.produto_id = p.produto_id AND a.produto_versao_id = p.produto_versao_id))
@@ -449,6 +452,7 @@ export async function getPedidosRecentes(limite = 20, inicio = 0): Promise<Pedid
             WHERE r.pedido_id = p.id AND r.estornado_em IS NULL), 0
          ) AS total_recebido
        FROM vw_pedidos_custeados p
+       JOIN vw_capas_pedidos capas ON capas.tenant_id=p.tenant_id AND capas.pedido_id=p.id
        JOIN clientes c ON c.id = p.cliente_id
        LEFT JOIN impressoras imp ON imp.id = p.impressora_id
        WHERE p.tenant_id = ?
@@ -1315,7 +1319,7 @@ export async function getPedidosKanban(): Promise<PedidoResumo[]> {
   return db
     .prepare(
       `SELECT
-         p.id,
+         p.id, p.impressora_id, capas.capa_id, capas.capa_produto_id,
          (SELECT a.id FROM arquivos_producao a
           WHERE a.tenant_id = p.tenant_id AND a.ativo = 1 AND a.extensao = '.3mf'
             AND (a.pedido_id = p.id OR (a.produto_id = p.produto_id AND a.produto_versao_id = p.produto_versao_id))
@@ -1375,6 +1379,7 @@ export async function getPedidosKanban(): Promise<PedidoResumo[]> {
             WHERE r.pedido_id = p.id AND r.estornado_em IS NULL), 0
          ) AS total_recebido
        FROM vw_pedidos_custeados p
+       JOIN vw_capas_pedidos capas ON capas.tenant_id=p.tenant_id AND capas.pedido_id=p.id
        JOIN clientes c ON c.id = p.cliente_id
        LEFT JOIN impressoras imp ON imp.id = p.impressora_id
        WHERE p.tenant_id = ?

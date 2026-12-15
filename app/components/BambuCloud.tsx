@@ -102,7 +102,7 @@ export function BambuCloud({ estado, admin, atualizar }: {
       onClose={() => { dialog.current?.querySelector("form")?.reset(); setDesafio(""); setAberto(false); setAviso(""); }}>
       <form onSubmit={enviar}>
         <header><div><h2>{etapa === "sair" ? "Desconectar Bambu Cloud?" : "Conectar Bambu Cloud"}</h2>
-          <p>{etapa === "sair" ? "O ERP vai apagar a sessão e as prévias da nuvem desta empresa. A impressão continua normalmente."
+          <p>{etapa === "sair" ? "O ERP vai apagar a sessão e o histórico da nuvem desta empresa. As imagens salvas nos pedidos serão mantidas. A impressão continua normalmente."
             : "Use a conta das impressoras. A empresa verá as prévias. O ERP guarda a sessão cifrada e as 20 últimas imagens."}</p></div>
           <button type="button" disabled={ocupado} aria-label="Fechar" onClick={() => dialog.current?.close()}><X size={18}/></button>
         </header>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, useTransition } from "react";
+import { createContext, useCallback, useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -51,7 +51,15 @@ const tempo = (n: number | undefined) =>
       ? `${Math.floor(n / 60)}h ${Math.round(n % 60)}min`
       : `${Math.round(n)} min`;
 
-export function BambuMonitor({ setup, bancada }: { setup?: Setup; bancada?: DashboardVisual["impressoras"] }) {
+export const LeiturasKanban = createContext<{
+  monitores: ResumoBambu[];
+  podeVincular: boolean;
+  atualizar: () => Promise<void>;
+} | null>(null);
+
+export function BambuMonitor({ setup, bancada, children }: {
+  setup?: Setup; bancada?: DashboardVisual["impressoras"]; children?: ReactNode;
+}) {
   const router = useRouter();
   const [monitors, setMonitors] = useState<ResumoBambu[]>([]);
   const [cloud, setCloud] = useState<EstadoCloud | null>(null);
@@ -71,7 +79,9 @@ export function BambuMonitor({ setup, bancada }: { setup?: Setup; bancada?: Dash
   const loteAtual = lotes.find((l) => l.id === Number(loteId));
   const [referencia, setReferencia] = useState("");
   const [pending, startTransition] = useTransition();
+  const ultimaConsulta = useRef(0);
   const atualizar = useCallback(async (signal?: AbortSignal) => {
+    const numero = ++ultimaConsulta.current;
     try {
       const response = await fetch("/api/impressoras/monitoramento", {
         cache: "no-store",
@@ -84,12 +94,13 @@ export function BambuMonitor({ setup, bancada }: { setup?: Setup; bancada?: Dash
             : "Não foi possível atualizar o monitoramento.",
         );
       const data = await response.json();
+      if (signal?.aborted || numero !== ultimaConsulta.current) return;
       setMonitors(data.impressoras);
       setCloud(data.cloud);
       setErro("");
       setCarregando(false);
     } catch (e) {
-      if (signal?.aborted) return;
+      if (signal?.aborted || numero !== ultimaConsulta.current) return;
       setErro(
         e instanceof Error
           ? e.message
@@ -107,7 +118,15 @@ export function BambuMonitor({ setup, bancada }: { setup?: Setup; bancada?: Dash
       if (!cancelado) timer = setTimeout(poll, 5000);
     }
     void poll();
+    function visibilidade() {
+      if (document.hidden) {
+        ultimaConsulta.current++;
+        setMonitors([]);
+      } else void atualizar(controller.signal);
+    }
+    document.addEventListener("visibilitychange", visibilidade);
     return () => {
+      document.removeEventListener("visibilitychange", visibilidade);
       cancelado = true;
       controller.abort();
       clearTimeout(timer);
@@ -188,6 +207,10 @@ export function BambuMonitor({ setup, bancada }: { setup?: Setup; bancada?: Dash
   if (bancada) return <ImpressaoAtual bancada={bancada} monitores={monitors} erro={erro}/>;
   if (!setup && !monitors.length && !erro) return null;
   return (
+    <>
+    {children && <LeiturasKanban.Provider value={{
+      monitores: erro ? [] : monitors, podeVincular: !!setup?.podeVincular, atualizar,
+    }}>{children}</LeiturasKanban.Provider>}
     <section className="bambu-panel" aria-label="Monitoramento Bambu Lab">
       <header className="bambu-heading">
         <div>
@@ -562,7 +585,7 @@ export function BambuMonitor({ setup, bancada }: { setup?: Setup; bancada?: Dash
               </p>
             )}
             <p className="bambu-hint">
-              Esse vínculo identifica somente esta impressão. Outras plates do
+              A imagem desta impressão ficará salva no pedido. Outras plates do
               mesmo pedido podem usar outra máquina.
             </p>
             {mensagem && (
@@ -580,5 +603,6 @@ export function BambuMonitor({ setup, bancada }: { setup?: Setup; bancada?: Dash
         </div>
       )}
     </section>
+    </>
   );
 }

@@ -308,7 +308,7 @@ export function CatalogoTecnico({ dados }: { dados: CatalogoDados }) {
             return (
               <article key={produto.id} className="ops-product-card">
                 <div className="ops-product-visual">
-                  <CapaProduto arquivoId={produto.arquivo_3mf_id}/>
+                  <CapaProduto arquivoId={produto.arquivo_3mf_id} capaProdutoId={produto.capa_produto_id}/>
                   <span className="ops-product-category">
                     {produto.categoria || "Sem categoria"}
                   </span>

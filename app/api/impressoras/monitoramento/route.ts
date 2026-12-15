@@ -12,6 +12,15 @@ export async function GET(request: Request) {
   if (!session)
     return NextResponse.json({ erro: "Não autorizado" }, { status: 401 });
   const params = new URL(request.url).searchParams;
+  if (params.has("capaPedido")) {
+    const id = Number(params.get("capaPedido"));
+    const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
+    if (!Number.isSafeInteger(id) || id < 1) return new Response(null, { status: 400, headers });
+    const capa = db.prepare("SELECT png FROM pedido_capas_bambu WHERE tenant_id=? AND id=?")
+      .get(session.tenantId, id) as { png: Buffer } | undefined;
+    if (!capa) return new Response(null, { status: 404, headers });
+    return new Response(new Uint8Array(capa.png), { headers: { ...headers, "Content-Type": "image/png" } });
+  }
   if (params.has("historico")) {
     const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
     const valor = params.get("historico");
