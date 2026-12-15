@@ -2,7 +2,16 @@
 
 O ERP acompanha a impressão pela rede local e mantém o uso normal do Bambu Handy e do Bambu Studio. O conector lê relatórios MQTT e o projeto atual via FTPS. Não envia arquivos, não inicia, pausa ou cancela impressões e não muda temperaturas.
 
-## Prévia automática
+## Bambu Cloud (opcional)
+
+1. Entre no ERP como administrador pelo computador do servidor em `localhost` ou por HTTPS. Abra **Impressoras → Monitoramento Bambu Lab → Conectar Bambu Cloud**.
+2. Use o e-mail da conta global da Bambu que recebe as impressões. Escolha o envio de código por e-mail ou a entrada com senha. Se solicitado, informe o código do autenticador no próprio ERP.
+3. Durante uma impressão enviada pela nuvem, confira a prévia e, quando informado, o peso estimado em **Impressoras**. O ERP consulta as tarefas recentes da conta e exige que o número de série e o identificador da tarefa correspondam ao relatório local. Quando a mesa é informada, o ERP confere esse número também. A capa é uma imagem estática. Os sensores e o progresso continuam usando a rede local.
+4. **Histórico** mostra até 20 prévias recebidas por empresa, inclusive para os demais usuários da empresa. Não há importação em massa dos trabalhos antigos. Trocar ou desconectar a conta apaga a sessão e as prévias da nuvem do banco ativo. Os backups anteriores podem conter esses dados.
+
+O servidor guarda o token cifrado com a chave local da integração Bambu. Não grava senhas, códigos ou links temporários. Reconecte a conta quando a sessão expirar. O conector usa uma interface não oficial da Bambu Cloud que pode mudar ou recusar acessos. Referência de compatibilidade [ha-bambulab](https://github.com/greghesp/ha-bambulab/blob/main/custom_components/bambu_lab/pybambu/bambu_cloud.py).
+
+## Prévia automática pela rede local
 
 Com a impressora cadastrada e uma impressão ativa, abra **Visão geral**, **Produção** ou **Impressoras**. A prévia funciona sem pedido, lote ou anexo. O servidor tenta ler o 3MF correspondente ao nome informado pela impressora na raiz, em `/cache` ou em `/model` pelo FTPS local na porta 990. O código de acesso é o mesmo do monitor. A leitura depende de o firmware permitir FTPS com certificado válido, canal de dados protegido e acesso ao arquivo.
 
@@ -31,7 +40,7 @@ O conector usa MQTT/TLS na porta 8883 com autenticação local, validação dos 
 - O navegador consulta o ERP a cada 5 segundos enquanto a página está visível. O servidor mantém a assinatura MQTT e tenta reconectar a cada 15 segundos em falhas de rede.
 - Após 90 segundos sem relatório novo, os dados deixam de ser identificados como atuais. Mensagens MQTT retidas não são usadas como prova de uma impressão atual.
 - Sem acesso ao painel por dois minutos, a conexão pode ser encerrada para economizar recursos e é aberta novamente ao retornar. O PC e o servidor do ERP precisam estar ligados.
-- Esta versão não consulta a nuvem Bambu, não solicita senha da conta nem inclui câmera/AMS ou comandos de controle.
+- Sem uma conta Bambu conectada, o ERP usa apenas a rede local. Se a nuvem não fornecer a imagem, ele tenta o 3MF da impressora. Na P2S, habilite **Store Sent Files on External Storage** em **Print Options** para os próximos envios e mantenha o pendrive conectado. Nenhuma das integrações envia comandos de controle.
 
 ## Vincular ao pedido e à plate
 

@@ -483,6 +483,23 @@ async function executarTestesBambu(baseUrl, db, dados, actions) {
     .run(dados.tenantA,impressora.id,'192.168.1.120','FAKEP2S000001',fakeCipher)
   const anonimo = await fetch(`${baseUrl}/api/impressoras/monitoramento`)
   assert.equal(anonimo.status,401)
+  const cloudUrl = `${baseUrl}/api/impressoras/monitoramento?historico=`
+  const cloudGet = (qual, token) => fetch(cloudUrl + qual, {headers: token ? { Cookie: `salge_session=${token}` } : {}})
+  db.prepare("INSERT INTO bambu_cloud(tenant_id,conexao,token_cifrado) VALUES(?, 'sessaoTeste', 'segredoCloud')").run(dados.tenantA)
+  const codigo = db.prepare(`INSERT INTO bambu_cloud_previas(tenant_id,impressora_id,tarefa,nome,plate,png)
+    VALUES(?,?,'123','Caixa',1,?)`).run(dados.tenantA,impressora.id,Buffer.from('imagemTeste')).lastInsertRowid
+  assert.equal((await cloudGet(codigo)).status,401)
+  assert.equal((await cloudGet(codigo,dados.sessoes.adminB)).status,404)
+  assert.deepEqual(await (await cloudGet('lista',dados.sessoes.adminB)).json(),[])
+  assert.equal(await (await cloudGet(codigo,dados.sessoes.adminA)).text(),'imagemTeste')
+  const sair = async token => fetch(`${baseUrl}/impressoras`, {method:'POST',headers:{
+    Accept:'text/x-component','Content-Type':'text/plain;charset=UTF-8', Origin:baseUrl,
+    'Next-Action':actions.cloud, Cookie:`salge_session=${token}`},body:JSON.stringify([{acao:'desconectar'}])})
+  await sair(dados.sessoes.operadorA)
+  assert.equal((await cloudGet(codigo,dados.sessoes.adminA)).status,200)
+  const resposta = await sair(dados.sessoes.adminA)
+  assert.doesNotMatch(await resposta.text(),/segredoCloud|sessaoTeste/)
+  assert.equal((await cloudGet(codigo,dados.sessoes.adminA)).status,404)
   const urlImagem = `${baseUrl}/api/impressoras/monitoramento?impressora=${impressora.id}&previa=00000000-0000-0000-0000-000000000000`
   assert.equal((await fetch(urlImagem)).status,401)
   for (const token of [dados.sessoes.adminA, dados.sessoes.adminB]) {
@@ -622,6 +639,7 @@ try {
     criarPedido: idDaAction(manifesto, 'criarPedido', 'pedidos.ts'),
     atualizarOrcamento: idDaAction(manifesto, 'atualizarOrcamento', 'pedidos.ts'),
     salvarBambu: idDaAction(manifesto, 'salvarConexaoBambu', 'bambu.ts'),
+      cloud: idDaAction(manifesto, 'gerenciarBambuCloud', 'bambu-cloud.ts'),
     atualizarSaldo: idDaAction(manifesto, 'atualizarSaldoInicial', 'contas-financeiras.ts'),
     salvarConfiguracoes: idDaAction(manifesto, 'salvarConfiguracoes', 'configuracoes.ts'),
   }
