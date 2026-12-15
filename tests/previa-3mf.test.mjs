@@ -2,10 +2,25 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import JSZip from 'jszip'
 import sharp from 'sharp'
+import { enquadrarCapa } from '../lib/enquadrar-capa.mjs'
 import { extrairPrevia3mf, listarPlates3mf } from '../lib/previa-3mf.mjs'
 
 const png = (width, height) => sharp({ create: { width, height, channels: 4, background: '#fa7316' } }).png().toBuffer()
 const compactar = zip => zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
+
+test('enquadra só a área visível da capa sem perder detalhes separados ou alterar o original', async () => {
+  const original = await sharp({ create: { width: 512, height: 512, channels: 4, background: '#0000' } })
+    .composite([{ input: await png(200, 200), left: 142, top: 146 },
+      { input: await png(1, 1), left: 369, top: 367 }]).png().toBuffer()
+  const antes = Buffer.from(original)
+  const meta = await sharp(await enquadrarCapa(original)).metadata()
+  assert.deepEqual([meta.width, meta.height], [228, 222])
+  assert.deepEqual(original, antes)
+  const opaca = await png(140, 60)
+  assert.equal(await enquadrarCapa(opaca), opaca)
+  const vazia = await sharp({ create: { width: 16, height: 16, channels: 4, background: '#0000' } }).png().toBuffer()
+  assert.equal(await enquadrarCapa(vazia), vazia)
+})
 
 test('lê apenas a plate solicitada, prefere o PNG maior e limita a resolução', async () => {
   const zip = new JSZip()
