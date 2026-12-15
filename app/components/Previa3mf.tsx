@@ -22,12 +22,12 @@ export function PreviaImpressao({ monitor, compacto = false }: { monitor: Resumo
   if (!monitor.dadosAtuais) return null;
   const direta = monitor.previaDireta;
   const manual = monitor.vinculo?.ativo && monitor.vinculo.previa;
-  if (manual) return <Miniatura3mf key={`${monitor.jobKey}-${manual.arquivoId}-${manual.plate}`} {...manual}/>;
+  if (manual) return <Miniatura3mf key={`${monitor.jobKey}-${manual.arquivoId}-${manual.plate}`} {...manual} enquadrar={compacto}/>;
   if (!direta) return null;
   if (direta.estado === "pronta" && falha !== direta.id) return (
     <figure className="previa-3mf">
       <Image
-        src={`/api/impressoras/monitoramento?impressora=${monitor.impressoraId}&previa=${direta.id}`}
+        src={`/api/impressoras/monitoramento?impressora=${monitor.impressoraId}&previa=${direta.id}${compacto ? "&enquadrar=1" : ""}`}
         alt={`Mesa ${direta.plate} da impressão em ${monitor.nome}`}
         unoptimized width={600} height={600} onError={() => setFalha(direta.id)}
       />
@@ -42,13 +42,15 @@ export function PreviaImpressao({ monitor, compacto = false }: { monitor: Resumo
   </p>;
 }
 
-export function Miniatura3mf({ arquivoId, plate }: { arquivoId: number; plate: number }) {
+export function Miniatura3mf({ arquivoId, plate, enquadrar = false }: {
+  arquivoId: number; plate: number; enquadrar?: boolean;
+}) {
   const [falhou, setFalhou] = useState(false);
   return (
     <figure className="previa-3mf">
       {falhou ? <p>Miniatura indisponível</p> : (
         <Image
-          src={`/api/arquivos/${arquivoId}/previa?plate=${plate}`}
+          src={`/api/arquivos/${arquivoId}/previa?plate=${plate}${enquadrar ? "&enquadrar=1" : ""}`}
           alt={`Prévia da plate ${plate} no arquivo 3MF`}
           width={600} height={600} unoptimized
           onError={() => setFalhou(true)}

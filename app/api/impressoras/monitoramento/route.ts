@@ -42,7 +42,8 @@ export async function GET(request: Request) {
       return new Response(null, { status: 400, headers });
     const imagem = obterImagemBambu(session.tenantId, impressora, id);
     if (!imagem) return new Response(null, { status: 404, headers });
-    return new Response(new Uint8Array(imagem), { headers: { ...headers, "Content-Type": "image/png" } });
+    const png = params.get("enquadrar") === "1" ? await enquadrarCapa(imagem) : imagem;
+    return new Response(new Uint8Array(png), { headers: { ...headers, "Content-Type": "image/png" } });
   }
   const monitors = obterMonitoramentoBambu(session.tenantId);
   return NextResponse.json(

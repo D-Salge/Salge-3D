@@ -2,6 +2,7 @@ import db from '@/lib/db'
 import { getSessaoAtual } from '@/lib/session'
 import { TAMANHO_MAXIMO_ARQUIVO } from '@/lib/arquivos-producao.mjs'
 import { extrairPrevia3mf, listarPlates3mf } from '@/lib/previa-3mf.mjs'
+import { enquadrarCapa } from '@/lib/enquadrar-capa.mjs'
 
 export const runtime = 'nodejs'
 
@@ -10,7 +11,8 @@ export async function GET(request: Request, context: RouteContext<'/api/arquivos
   const sessao = await getSessaoAtual()
   if (!sessao) return new Response(null, { status: 401, headers })
   const { id } = await context.params
-  const plate = new URL(request.url).searchParams.get('plate')
+  const params = new URL(request.url).searchParams
+  const plate = params.get('plate')
   if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id)) ||
       (plate !== null && plate !== 'capa' && !/^[1-9]\d{0,3}$/.test(plate))) {
     return new Response(null, { status: 400, headers })
@@ -22,5 +24,6 @@ export async function GET(request: Request, context: RouteContext<'/api/arquivos
   if (!plate) return Response.json({ plates: await listarPlates3mf(arquivo.conteudo) }, { headers })
   const png = await extrairPrevia3mf(arquivo.conteudo, plate === 'capa' ? 'capa' : Number(plate))
   if (!png) return new Response(null, { status: 404, headers })
-  return new Response(new Uint8Array(png), { headers: { ...headers, 'Content-Type': 'image/png' } })
+  const imagem = params.get('enquadrar') === '1' ? await enquadrarCapa(png) : png
+  return new Response(new Uint8Array(imagem), { headers: { ...headers, 'Content-Type': 'image/png' } })
 }
