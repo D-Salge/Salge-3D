@@ -21,6 +21,7 @@ import {
   vincularImpressaoBambu,
 } from "@/app/actions/bambu";
 import { ImpressaoAtual } from "./ImpressaoAtual";
+import { BambuCloud, type EstadoCloud } from "./BambuCloud";
 import type { DashboardVisual } from "@/app/actions/dashboard";
 import { PrinterGlyph } from "@/app/components/PrinterGlyph";
 import { EscolherPrevia, PreviaImpressao } from "@/app/components/Previa3mf";
@@ -53,6 +54,7 @@ const tempo = (n: number | undefined) =>
 export function BambuMonitor({ setup, bancada }: { setup?: Setup; bancada?: DashboardVisual["impressoras"] }) {
   const router = useRouter();
   const [monitors, setMonitors] = useState<ResumoBambu[]>([]);
+  const [cloud, setCloud] = useState<EstadoCloud | null>(null);
   const [erro, setErro] = useState("");
   const [mensagem, setMensagem] = useState("");
   const [carregando, setCarregando] = useState(true);
@@ -83,6 +85,7 @@ export function BambuMonitor({ setup, bancada }: { setup?: Setup; bancada?: Dash
         );
       const data = await response.json();
       setMonitors(data.impressoras);
+      setCloud(data.cloud);
       setErro("");
       setCarregando(false);
     } catch (e) {
@@ -208,6 +211,8 @@ export function BambuMonitor({ setup, bancada }: { setup?: Setup; bancada?: Dash
           </Link>
         )}
       </header>
+      {cloud && setup && (setup.podeConfigurar || cloud !== "desconectada") &&
+        <BambuCloud estado={cloud} admin={setup.podeConfigurar} atualizar={atualizar}/>}
       {erro && (
         <p role="alert" className="bambu-notice">
           {erro} Os valores anteriores podem estar desatualizados.

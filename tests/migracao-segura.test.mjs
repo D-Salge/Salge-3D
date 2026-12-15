@@ -43,6 +43,8 @@ function criarBancoAntigo(caminho) {
     DROP VIEW vw_custo_filamentos_pedido;
     DROP TABLE pedido_custos_fechamento;
     DROP TABLE pedido_filamentos_fechamento;
+    DROP TABLE bambu_cloud_previas;
+    DROP TABLE bambu_cloud;
     DROP TABLE impressoras_bambu_vinculos;
     DROP TABLE impressoras_bambu;
     DROP TRIGGER trg_ordens_producao_estoque_atualizado_em;

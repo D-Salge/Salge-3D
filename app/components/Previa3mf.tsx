@@ -9,7 +9,7 @@ type Arquivo = { id: number; nome: string; versao: number };
 const avisos = {
   aguardando: "Aguardando o nome do projeto na impressora.",
   buscando: "Buscando prévia na impressora…",
-  ausente: "Projeto não encontrado no armazenamento da impressora.",
+  ausente: "Projeto não encontrado. Confira a conexão com a Bambu Cloud ou salve os arquivos enviados no armazenamento externo.",
   semImagem: "A mesa atual não tem uma prévia legível no projeto.",
   varias: "Há várias mesas no projeto. Vincule a mesa correta para mostrar a prévia.",
   grande: "O projeto supera o limite de 96 MB da prévia automática.",
@@ -31,7 +31,9 @@ export function PreviaImpressao({ monitor, compacto = false }: { monitor: Resumo
         alt={`Mesa ${direta.plate} da impressão em ${monitor.nome}`}
         unoptimized width={600} height={600} onError={() => setFalha(direta.id)}
       />
-      <figcaption>Mesa {direta.plate} · Direto da impressora</figcaption>
+      <figcaption>Mesa {direta.plate} · {direta.origem === "cloud" ? "Bambu Cloud" : "Direto da impressora"}
+        {direta.gramas != null && ` · ${direta.gramas.toLocaleString("pt-BR")} g previstos`}
+      </figcaption>
     </figure>
   );
   const mensagem = avisos[direta.estado === "pronta" ? "indisponivel" : direta.estado];

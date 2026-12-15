@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import db from "@/lib/db";
 import { criarMonitorBambu } from "@/lib/bambu-conexao.mjs";
 import { criarPreviaBambu } from "@/lib/bambu-previa.mjs";
+import { buscarNuvem } from "@/lib/bambu-cloud.mjs";
 import { chaveBambu, decifrarCodigoBambu } from "@/lib/bambu-segredos.mjs";
 import {
   listarConfiguracoesBambu,
@@ -25,7 +26,7 @@ export interface DadosBambu {
   erroImpressao?: number;
 }
 export type PreviaDireta =
-  | { estado: "pronta"; id: string; plate: number }
+  | { estado: "pronta"; id: string; plate: number; origem: "local" | "cloud"; gramas: number | null }
   | { estado: "aguardando" | "buscando" | "ausente" | "semImagem" | "varias" | "grande" | "acesso" | "indisponivel" };
 
 export interface ResumoBambu {
@@ -104,7 +105,13 @@ export function desconectarMonitorBambu(
   entries.delete(id);
 }
 
+function conexaoCloud(tenantId: number) {
+  const conta = db.prepare("SELECT conexao FROM bambu_cloud WHERE tenant_id=?").get(tenantId) as {conexao:string} | undefined;
+  return conta?.conexao ?? null;
+}
+
 export function obterMonitoramentoBambu(tenantId: number): ResumoBambu[] {
+  const conexao = conexaoCloud(tenantId);
   const configs = listarConfiguracoesBambu(db, tenantId) as Configuracao[];
   const entries = pool(),
     validos = new Set(configs.map((c) => `${tenantId}:${c.impressora_id}`));
@@ -134,7 +141,9 @@ export function obterMonitoramentoBambu(tenantId: number): ResumoBambu[] {
         const credenciais = { host: config.host, serial: config.serial, accessCode };
         entry = {
           monitor: criarMonitorBambu(credenciais, { conectar: connect }),
-          previa: criarPreviaBambu(credenciais),
+          previa: criarPreviaBambu(credenciais, undefined, Date.now,
+            (conta: string, dados: DadosBambu, mesa: number | undefined, signal: AbortSignal) =>
+              buscarNuvem(db, tenantId, config.impressora_id, config.serial, conta, dados, mesa, signal)),
           signature,
           ultimoAcesso: Date.now(),
         };
@@ -147,7 +156,7 @@ export function obterMonitoramentoBambu(tenantId: number): ResumoBambu[] {
         impressoraId: config.impressora_id,
         nome: config.nome,
         ...snapshot,
-        previaDireta: entry.previa.atualizar(snapshot),
+        previaDireta: entry.previa.atualizar(snapshot, conexao),
         vinculo: link
           ? {
               loteId: link.loteId,
@@ -189,5 +198,5 @@ export function obterImagemBambu(tenantId: number, impressoraId: number, id: str
   const resumo = obterMonitoramentoBambu(tenantId).find(m => m.impressoraId === impressoraId);
   if (resumo?.previaDireta?.estado !== "pronta" || resumo.previaDireta.id !== id) return null;
   const entry = pool().get(`${tenantId}:${impressoraId}`);
-  return entry?.previa.imagem(entry.monitor.snapshot(), id) ?? null;
+  return entry?.previa.imagem(entry.monitor.snapshot(), id, conexaoCloud(tenantId)) ?? null;
 }

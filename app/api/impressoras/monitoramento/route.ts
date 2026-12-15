@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSessaoAtual } from "@/lib/session";
+import db from "@/lib/db";
+import { estadoCloud, listarHistorico } from "@/lib/bambu-cloud.mjs";
 import { obterImagemBambu, obterMonitoramentoBambu } from "@/lib/bambu-monitor";
 
 export const runtime = "nodejs";
@@ -10,6 +12,17 @@ export async function GET(request: Request) {
   if (!session)
     return NextResponse.json({ erro: "Não autorizado" }, { status: 401 });
   const params = new URL(request.url).searchParams;
+  if (params.has("historico")) {
+    const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
+    const valor = params.get("historico");
+    if (valor === "lista") return NextResponse.json(listarHistorico(db, session.tenantId), { headers });
+    const id = Number(valor);
+    if (!Number.isSafeInteger(id) || id < 1) return new Response(null, { status: 400, headers });
+    const registro = db.prepare("SELECT png FROM bambu_cloud_previas WHERE tenant_id=? AND id=?")
+      .get(session.tenantId,id) as {png:Buffer} | undefined;
+    if (!registro) return new Response(null, { status: 404, headers });
+    return new Response(new Uint8Array(registro.png), { headers: { ...headers, "Content-Type": "image/png" } });
+  }
   if (params.has("previa")) {
     const id = params.get("previa") ?? "";
     const impressora = Number(params.get("impressora"));
@@ -22,7 +35,7 @@ export async function GET(request: Request) {
   }
   const monitors = obterMonitoramentoBambu(session.tenantId);
   return NextResponse.json(
-    { impressoras: monitors },
+    { impressoras: monitors, cloud: estadoCloud(db, session.tenantId) },
     { headers: { "Cache-Control": "private, no-store, max-age=0" } },
   );
 }

@@ -1,3 +1,21 @@
+.bambu-cloud {
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+  margin:0 0 18px;padding:14px 16px;border-radius:14px;
+  background:color-mix(in srgb,var(--accent) 6%,var(--card));
+  border:1px solid color-mix(in srgb,var(--accent) 20%,var(--border));
+  font-size:13px;
+}
+.bambu-cloud>div {flex:1 1 220px}
+.bambu-cloud>svg {color:var(--accent)}
+.bambu-cloud-history {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));
+  gap:12px;margin-bottom:20px;max-height:360px;overflow:auto;
+}
+.bambu-cloud-history figure {display:flex;align-items:center;gap:10px;font-size:12px;overflow-wrap:anywhere}
+.bambu-cloud-history img {height:80px;object-fit:contain}
+dialog.bambu-cloud-dialog {width:100%;max-width:100%;height:100%;max-height:100%;margin:0;color:var(--foreground);border:0}
+dialog.bambu-cloud-dialog:not([open]) {display:none}
+dialog.bambu-cloud-dialog[open] {display:grid;place-items:center}
 .bambu-panel {
   border: 1px solid var(--border);
   background: var(--card);
