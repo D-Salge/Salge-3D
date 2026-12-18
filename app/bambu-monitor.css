@@ -107,7 +107,8 @@ dialog.bambu-cloud-dialog[open] {display:grid;place-items:center}
 .arquivo-3mf { margin-top: 10px; font-size: 12px; }
 .arquivo-3mf summary { cursor: pointer; color: var(--accent); }
 .arquivo-3mf .seletor-3mf label { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
-.arquivo-3mf select { background: var(--background); border: 1px solid var(--border); padding: 6px; border-radius: 8px; }
+.arquivo-3mf select { min-width: 0; max-width: 65%; background: var(--background); border: 1px solid var(--border); padding: 6px; border-radius: 8px; }
+.arquivo-3mf .previa-3mf[data-colorida] img { filter: drop-shadow(0 0 1px #888) drop-shadow(0 3px 4px #0002); }
 .bambu-progress-label {
   display: flex;
   justify-content: space-between;

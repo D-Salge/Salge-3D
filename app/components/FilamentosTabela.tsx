@@ -13,6 +13,7 @@ import {
   List,
 } from "lucide-react";
 import { StudioPageHeading } from "@/app/components/StudioPageHeading";
+import { corFilamento } from "@/lib/cores-filamento.mjs";
 import {
   salvarFilamento,
   deletarFilamento,
@@ -32,26 +33,6 @@ export function FilamentosTabela({
       .toLocaleLowerCase("pt-BR")
       .includes(busca.toLocaleLowerCase("pt-BR")),
   );
-  const amostra = (cor: string) => {
-    const c = cor.toLocaleLowerCase("pt-BR");
-    return (
-      Object.entries({
-        branco: "#f4f4f5",
-        preto: "#24262d",
-        vermelho: "#d65b61",
-        rosa: "#e6a5c4",
-        azul: "#759fce",
-        verde: "#7aa58d",
-        amarelo: "#e4c76b",
-        bege: "#d1bd9b",
-        marrom: "#8c715d",
-        laranja: "#df9a66",
-        roxo: "#a18abb",
-        cinza: "#9a9da8",
-      }).find(([nome]) => c.includes(nome))?.[1] ?? "var(--subtle)"
-    );
-  };
-
   // Modal state
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState<FilamentoCompleto>({
@@ -195,7 +176,7 @@ export function FilamentosTabela({
                 <div className="studio-material-top">
                   <div
                     className="studio-material-swatch"
-                    style={{ background: amostra(f.cor) }}
+                    style={{ background: corFilamento(f.cor) ?? "var(--subtle)" }}
                     aria-hidden="true"
                   />
                   <span
@@ -427,7 +408,7 @@ export function FilamentosTabela({
                       setForm((f) => ({ ...f, cor: e.target.value }))
                     }
                     className="h-11 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:border-accent/60"
-                    placeholder="Ex: Preto"
+                    placeholder="Ex: Preto ou Azul #2463EB"
                   />
                 </label>
               </div>

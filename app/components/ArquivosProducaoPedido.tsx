@@ -4,7 +4,8 @@ import { useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { CheckCircle2, Download, FileArchive, History, RotateCcw, Trash2, Upload } from 'lucide-react'
 import { ativarVersaoArquivo, removerArquivoProducao } from '@/app/actions/arquivos-checklists'
-import type { ArquivoProducaoPedido } from '@/app/actions/operacao'
+import type { ArquivoProducaoPedido, PedidoMaterialDetalhe } from '@/app/actions/operacao'
+import { coresDoPedido } from '@/lib/cores-filamento.mjs'
 import { PreviaArquivoPedido } from './Previa3mf'
 
 function tamanho(bytes: number) {
@@ -13,7 +14,10 @@ function tamanho(bytes: number) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
-export function ArquivosProducaoPedido({ pedidoId, arquivos }: { pedidoId: number; arquivos: ArquivoProducaoPedido[] }) {
+export function ArquivosProducaoPedido({ pedidoId, arquivos, materiais }: {
+  pedidoId: number; arquivos: ArquivoProducaoPedido[]; materiais: PedidoMaterialDetalhe[]
+}) {
+  const cores = coresDoPedido(materiais)
   const router = useRouter()
   const formRef = useRef<HTMLFormElement>(null)
   const [isPending, startTransition] = useTransition()
@@ -60,7 +64,7 @@ export function ArquivosProducaoPedido({ pedidoId, arquivos }: { pedidoId: numbe
     </form>
     {mensagem && <p className="mt-3 rounded-lg bg-subtle p-3 text-xs text-secondary-foreground">{mensagem}</p>}
     <div className="mt-4 space-y-2">{arquivos.map(item => <div key={item.id} className={`rounded-xl border p-3 ${item.ativo ? 'border-accent/20 bg-accent/[0.03]' : 'border-border bg-black/10'}`}><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="truncate text-xs font-medium">{item.nome_logico} <span className="font-mono text-accent">v{item.versao}</span></p><p className="mt-1 truncate text-[10px] text-muted-foreground">{item.nome_original} · {tamanho(item.tamanho_bytes)} · SHA {item.sha256.slice(0, 10)}…{item.produto_versao ? ` · ficha v${item.produto_versao}` : ''}</p>{item.observacoes && <p className="mt-1 text-[10px] text-muted-foreground">{item.observacoes}</p>}</div><div className="flex shrink-0 items-center gap-1">{item.ativo ? <span title="Versão atual" className="p-2 text-success"><CheckCircle2 size={14} /></span> : <button disabled={isPending} onClick={() => ativar(item.id)} title="Restaurar esta versão" className="p-2 text-info"><RotateCcw size={14} /></button>}<a href={`/api/arquivos/${item.id}`} title="Baixar" className="p-2 text-muted-foreground"><Download size={14} /></a><button disabled={isPending} onClick={() => remover(item)} title="Excluir" className="p-2 text-destructive"><Trash2 size={14} /></button></div></div>
-      {item.extensao === '.3mf' && <PreviaArquivoPedido id={item.id} />}
+      {item.extensao === '.3mf' && <PreviaArquivoPedido id={item.id} ativo={!!item.ativo} cores={cores} />}
     </div>)}{arquivos.length === 0 && <p className="flex items-center justify-center gap-2 py-5 text-xs text-muted-foreground"><History size={13} /> Nenhum arquivo armazenado.</p>}</div>
   </section>
 }

@@ -58,14 +58,22 @@ A migração 39 preserva os vínculos existentes e permite guardar a miniatura P
 
 Terminar uma plate não conclui o pedido. A conclusão, as peças aprovadas, os consumos reais, os custos e o estoque continuam pelo fluxo de conferência existente. O monitor não incrementa quantidades nem executa baixas.
 
+## Cor da prévia no pedido
+
+O pedido simula a cor do filamento com a mesma paleta do estoque. Para especificar um tom, inclua o código hexadecimal no campo **Cor** do filamento, por exemplo `Azul #2463EB`. Sem uma cor reconhecida, o ERP mantém a prévia original.
+
+Se houver várias cores disponíveis, a primeira exibida é a de maior peso previsto. Em **Cor da prévia**, escolha outra cor ou **Original do projeto**. A simulação aplica uma cor por vez à imagem inteira e preserva a transparência. A escolha não altera o pedido, o arquivo nem a imagem no monitor da impressora.
+
 ## Escolher uma imagem manualmente (opcional)
 
-1. Em **Pedido → Arquivos de produção**, envie o projeto `.3mf` do Bambu Studio. Se o arquivo já estiver anexado, use **Ver plates do 3MF** para conferir as imagens sem depender da impressora.
+1. Em **Pedido → Arquivos de produção**, a versão atual de cada `.3mf` mostra automaticamente a primeira mesa disponível. Se houver várias, use **Plate do arquivo** para ver as outras. Para versões antigas, abra **Ver prévia desta versão**.
 2. Ao usar **Vincular plate**, selecione o lote e o arquivo. O ERP oferece os projetos ativos desse pedido ou da mesma versão técnica do produto.
 3. Confira a imagem antes de salvar. Quando a impressora informa um caminho como `Metadata/plate_2.gcode`, o ERP sugere a plate de mesmo número. Se não informar o número e houver várias miniaturas, escolha a plate manualmente. É possível manter o vínculo sem imagem.
 4. O monitor em **Visão geral**, **Produção** e **Impressoras** mostra a prévia enquanto o vínculo e a leitura estão atuais. Para corrigir a escolha, use **Vincular plate** novamente. Enviar uma versão nova não substitui a imagem em uso. Excluir o arquivo remove a prévia.
 
-A imagem é uma miniatura estática do projeto. O progresso e as temperaturas continuam vindo da impressora. A leitura usa apenas as entradas `Metadata/plate_N.png` ou `Metadata/plate_N_small.png` do arquivo anexado, com limite de 4 MiB por miniatura e resolução de saída de até 600 × 600 px. Arquivos sem essas imagens continuam disponíveis para download.
+A imagem é uma miniatura estática do projeto. O progresso e as temperaturas continuam vindo da impressora. O vínculo de uma mesa usa apenas `Metadata/plate_N.png` ou `Metadata/plate_N_small.png` do arquivo anexado.
+
+Se o arquivo não tiver miniaturas de mesas, o ERP usa `Metadata/thumbnail.png` como capa ou gera uma vista em laranja a partir das malhas locais de `3D/3dmodel.model`. Essa cor é ilustrativa. A capa geral não identifica a mesa em impressão. Cada imagem ou modelo lido para a prévia pode ter até 4 MiB descompactados e a imagem final tem até 600 × 600 px. Modelos complexos ou com peças externas podem ficar sem prévia. O arquivo continua disponível para download.
 
 A migração 37 guarda no vínculo o ID da versão do arquivo e o número da plate, ambos opcionais. Vínculos antigos continuam sem prévia até serem confirmados novamente.
 

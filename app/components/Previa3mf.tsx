@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import type { ResumoBambu } from "@/lib/bambu-monitor";
 
 type Arquivo = { id: number; nome: string; versao: number };
+type Cor = { nome: string; hex: string };
 
 const avisos = {
   aguardando: "Aguardando o nome do projeto na impressora.",
@@ -42,28 +43,32 @@ export function PreviaImpressao({ monitor, compacto = false }: { monitor: Resumo
   </p>;
 }
 
-export function Miniatura3mf({ arquivoId, plate, enquadrar = false }: {
-  arquivoId: number; plate: number; enquadrar?: boolean;
+export function Miniatura3mf({ arquivoId, plate, enquadrar = false, cor }: {
+  arquivoId: number; plate: number | "capa"; enquadrar?: boolean; cor?: Cor;
 }) {
   const [falhou, setFalhou] = useState(false);
+  const legenda = plate === "capa" ? "Prévia do modelo 3MF" : `Plate ${plate} · Prévia do 3MF`;
+  if (falhou) return <p className="bambu-hint" role="status">Prévia indisponível para este arquivo.</p>;
   return (
-    <figure className="previa-3mf">
-      {falhou ? <p>Miniatura indisponível</p> : (
-        <Image
-          src={`/api/arquivos/${arquivoId}/previa?plate=${plate}${enquadrar ? "&enquadrar=1" : ""}`}
-          alt={`Prévia da plate ${plate} no arquivo 3MF`}
-          width={600} height={600} unoptimized
-          onError={() => setFalhou(true)}
-        />
-      )}
-      <figcaption>Plate {plate} · Prévia do 3MF</figcaption>
+    <figure className="previa-3mf" data-colorida={cor ? "sim" : undefined}>
+      <Image
+        src={`/api/arquivos/${arquivoId}/previa?plate=${plate}${enquadrar ? "&enquadrar=1" : ""}${cor ? "&cor=" + cor.hex.slice(1) : ""}`}
+        alt={cor ? `${legenda} em ${cor.nome}` : legenda}
+        width={600} height={600} unoptimized
+        onError={() => setFalhou(true)}
+      />
+      <figcaption>{legenda}{cor && " · Cor simulada"}</figcaption>
     </figure>
   );
 }
 
 // O componente é remontado ao trocar de arquivo. Uma resposta atrasada de
 // um projeto anterior nunca pode escolher a plate do próximo.
-function Plates({ id, vinculando, caminho }: { id: number; vinculando?: boolean; caminho?: string }) {
+function Plates({ id, vinculando, caminho, cores = [] }: {
+  id: number; vinculando?: boolean; caminho?: string; cores?: Cor[];
+}) {
+  const [escolha, setEscolha] = useState<string>();
+  const cor = escolha === "" ? undefined : cores.find(c => c.hex === escolha) ?? cores[0];
   const [plates, setPlates] = useState<number[] | null>(null);
   const [plate, setPlate] = useState(0);
   const [erro, setErro] = useState(false);
@@ -89,12 +94,16 @@ function Plates({ id, vinculando, caminho }: { id: number; vinculando?: boolean;
     return () => controller.abort();
   }, [id, caminho, vinculando]);
 
-  if (erro) return <p className="bambu-hint" role="status">Não foi possível ler as plates.</p>;
-  if (!plates) return <p className="bambu-hint" role="status">Buscando miniaturas…</p>;
-  if (!plates.length) return <p className="bambu-hint">Este arquivo não tem miniaturas de plates disponíveis.</p>;
+  if (vinculando) {
+    if (erro) return <p className="bambu-hint" role="status">Não foi possível ler as plates.</p>;
+    if (!plates) return <p className="bambu-hint" role="status">Buscando miniaturas…</p>;
+    if (!plates.length) return <p className="bambu-hint">Este arquivo não tem miniaturas de plates disponíveis.</p>;
+  }
+  // A capa já vem no HTML do pedido. Só troca a imagem ao escolher outra mesa.
+  const previa = !vinculando && (!plate || plate === plates?.[0]) ? "capa" : plate;
   return (
     <div className="seletor-3mf">
-      {(vinculando || plates.length > 1) && (
+      {plates && (vinculando || plates.length > 1) && (
         <label>
           Plate do arquivo
           <select value={plate} onChange={e => setPlate(Number(e.target.value))}>
@@ -103,24 +112,33 @@ function Plates({ id, vinculando, caminho }: { id: number; vinculando?: boolean;
           </select>
         </label>
       )}
-      {plate > 0 && <>
-        {vinculando && <>
-          <input type="hidden" name="arquivo3mf" value={id} />
-          <input type="hidden" name="plate3mf" value={plate} />
-        </>}
-        <Miniatura3mf key={plate} arquivoId={id} plate={plate} />
+      {vinculando && plate > 0 && <>
+        <input type="hidden" name="arquivo3mf" value={id} />
+        <input type="hidden" name="plate3mf" value={plate} />
       </>}
+      {cores.length > 0 && (
+        <label>
+          Cor da prévia
+          <select value={cor?.hex ?? ""} onChange={e => setEscolha(e.target.value)}>
+            {cores.map(c => <option key={c.hex} value={c.hex}>{c.nome}</option>)}
+            <option value="">Original do projeto</option>
+          </select>
+        </label>
+      )}
+      {previa !== 0 && <Miniatura3mf key={`${previa}-${cor?.hex}`} arquivoId={id} plate={previa} cor={cor} />}
+      {erro && <p className="bambu-hint" role="status">Não foi possível listar as outras plates.</p>}
       {vinculando && <small>Confira se a imagem corresponde à impressão atual antes de vincular.</small>}
     </div>
   );
 }
 
-export function PreviaArquivoPedido({ id }: { id: number }) {
+export function PreviaArquivoPedido({ id, ativo, cores }: { id: number; ativo: boolean; cores: Cor[] }) {
   const [aberto, setAberto] = useState(false);
+  if (ativo) return <div className="arquivo-3mf"><Plates id={id} cores={cores} /></div>;
   return (
     <details className="arquivo-3mf" onToggle={e => setAberto(e.currentTarget.open)}>
-      <summary>Ver plates do 3MF</summary>
-      {aberto && <Plates id={id} />}
+      <summary>Ver prévia desta versão</summary>
+      {aberto && <Plates id={id} cores={cores} />}
     </details>
   );
 }
