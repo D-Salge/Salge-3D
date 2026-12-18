@@ -4,8 +4,60 @@ import db from '@/lib/db'
 import { registrarAuditoria } from '@/lib/auditoria'
 import { exigirPerfil } from '@/lib/session'
 import { revalidatePath } from 'next/cache'
+import sharp from 'sharp'
+import { TAMANHO_MAXIMO_ARQUIVO } from '@/lib/arquivos-producao.mjs'
 
 type ActionResult = { success: boolean; message: string }
+
+export async function definirFotoCapa(pedidoId: number, arquivoId: number | null): Promise<ActionResult> {
+  try {
+    const { tenantId, usuarioId } = await exigirPerfil(['admin', 'operador'])
+    if (!Number.isSafeInteger(pedidoId) || pedidoId < 1 ||
+        (arquivoId !== null && (!Number.isSafeInteger(arquivoId) || arquivoId < 1))) {
+      return { success: false, message: 'Pedido ou arquivo inválido.' }
+    }
+    let webp: Buffer | undefined
+    if (arquivoId !== null) {
+      const foto = db.prepare(`SELECT a.conteudo FROM arquivos_producao a
+        JOIN pedidos p ON p.tenant_id = a.tenant_id AND p.id = ?
+        WHERE a.tenant_id = ? AND a.id = ? AND (a.pedido_id = p.id OR a.produto_id = p.produto_id)
+          AND a.extensao IN ('.png','.jpg','.jpeg','.webp') AND length(a.conteudo) <= ?`)
+        .get(pedidoId, tenantId, arquivoId, TAMANHO_MAXIMO_ARQUIVO) as { conteudo: Buffer } | undefined
+      if (!foto) return { success: false, message: 'Escolha uma imagem disponível neste pedido.' }
+      try {
+        const imagem = sharp(foto.conteudo, { limitInputPixels: 48_000_000, failOn: 'warning' })
+        const { format } = await imagem.metadata()
+        if (!['png', 'jpeg', 'webp'].includes(format)) throw new Error('FORMATO')
+        webp = await imagem.rotate().resize(1000, 1000, { fit: 'inside', withoutEnlargement: true })
+          .webp({ quality: 90 }).toBuffer()
+      } catch {
+        return { success: false, message: 'Imagem inválida ou maior que 48 megapixels. Use PNG, JPG ou WebP.' }
+      }
+    }
+    db.transaction(() => {
+      if (webp) {
+        const resultado = db.prepare(`INSERT INTO pedido_fotos_capa(pedido_id, tenant_id, arquivo_id, webp)
+          SELECT p.id, p.tenant_id, a.id, ? FROM pedidos p
+          JOIN arquivos_producao a ON a.tenant_id = p.tenant_id AND a.id = ?
+          WHERE p.id = ? AND p.tenant_id = ? AND (a.pedido_id = p.id OR a.produto_id = p.produto_id)
+          ON CONFLICT(pedido_id) DO UPDATE SET arquivo_id = excluded.arquivo_id, webp = excluded.webp`)
+          .run(webp, arquivoId, pedidoId, tenantId)
+        if (!resultado.changes) throw new Error('ARQUIVO_INDISPONIVEL')
+      } else {
+        const resultado = db.prepare('DELETE FROM pedido_fotos_capa WHERE pedido_id = ? AND tenant_id = ?')
+          .run(pedidoId, tenantId)
+        if (!resultado.changes) throw new Error('CAPA_INDISPONIVEL')
+      }
+      registrarAuditoria(db, { tenantId, usuarioId, entidade: 'Pedido', entidadeId: pedidoId,
+        acao: webp ? 'DEFINIR_FOTO_CAPA' : 'REMOVER_FOTO_CAPA',
+        descricao: webp ? `Foto de capa do arquivo #${arquivoId}` : 'Prévia automática restaurada' })
+    })()
+    for (const caminho of [`/pedidos/${pedidoId}`, '/producao', '/pedidos', '/']) revalidatePath(caminho)
+    return { success: true, message: webp ? 'Capa atualizada no pedido e na Produção.' : 'Prévia automática restaurada.' }
+  } catch {
+    return { success: false, message: 'Não foi possível alterar a capa do pedido.' }
+  }
+}
 
 export async function ativarVersaoArquivo(id: number, pedidoId: number): Promise<ActionResult> {
   try {

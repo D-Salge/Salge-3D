@@ -45,6 +45,7 @@ function criarBancoAntigo(caminho) {
     DROP TABLE pedido_filamentos_fechamento;
     DROP TABLE bambu_cloud_previas;
     DROP TABLE bambu_cloud;
+    DROP TABLE pedido_fotos_capa;
     DROP VIEW vw_capas_pedidos;
     DROP TABLE impressoras_bambu_vinculos;
     DROP TABLE pedido_capas_bambu;

@@ -149,6 +149,7 @@ export interface ActionResult {
 }
 
 export interface PedidoResumo {
+  foto_capa_id?: number | null
   arquivo_3mf_id?: number | null
   capa_id?: number | null
   capa_produto_id?: number | null
@@ -398,6 +399,7 @@ export async function getPedidosRecentes(limite = 20, inicio = 0): Promise<Pedid
     .prepare(
       `SELECT
          p.id, p.impressora_id, capas.capa_id, capas.capa_produto_id,
+         (SELECT fc.arquivo_id FROM pedido_fotos_capa fc WHERE fc.pedido_id=p.id AND fc.tenant_id=p.tenant_id) AS foto_capa_id,
          (SELECT a.id FROM arquivos_producao a
           WHERE a.tenant_id = p.tenant_id AND a.ativo = 1 AND a.extensao = '.3mf'
             AND (a.pedido_id = p.id OR (a.produto_id = p.produto_id AND a.produto_versao_id = p.produto_versao_id))
@@ -1324,6 +1326,7 @@ export async function getPedidosKanban(): Promise<PedidoKanban[]> {
     .prepare(
       `SELECT
          p.id, p.impressora_id, capas.capa_id, capas.capa_produto_id,
+         (SELECT fc.arquivo_id FROM pedido_fotos_capa fc WHERE fc.pedido_id=p.id AND fc.tenant_id=p.tenant_id) AS foto_capa_id,
          (SELECT a.id FROM arquivos_producao a
           WHERE a.tenant_id = p.tenant_id AND a.ativo = 1 AND a.extensao = '.3mf'
             AND (a.pedido_id = p.id OR (a.produto_id = p.produto_id AND a.produto_versao_id = p.produto_versao_id))
