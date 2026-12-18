@@ -64,6 +64,7 @@ export interface PedidoMaterialDetalhe {
   id: number
   filamento_id: number
   filamento_ativo: number
+  cor: string
   nome: string
   peso_gasto_gramas: number
   consumo_real_gramas: number | null
@@ -673,9 +674,12 @@ export async function getPedidoDetalhes(pedidoId: number): Promise<PedidoDetalhe
   if (!pedido) return null
 
   const materiais = db.prepare(`
-    SELECT id, filamento_id, filamento_ativo, nome, peso_gasto_gramas, consumo_real_gramas, custo_calculado, custo_real_calculado
-    FROM vw_custo_filamentos_pedido WHERE pedido_id = ? ORDER BY id
-  `).all(pedidoId) as PedidoMaterialDetalhe[]
+    SELECT m.id, m.filamento_id, m.filamento_ativo, m.nome, f.cor, m.peso_gasto_gramas,
+      m.consumo_real_gramas, m.custo_calculado, m.custo_real_calculado
+    FROM vw_custo_filamentos_pedido m
+    JOIN filamentos f ON f.id = m.filamento_id AND f.tenant_id = ?
+    WHERE m.pedido_id = ? ORDER BY m.id
+  `).all(sessao.tenantId, pedidoId) as PedidoMaterialDetalhe[]
   const insumos = db.prepare(`
     SELECT pi.id, pi.insumo_id, i.nome, i.unidade, pi.quantidade,
       pi.consumo_real, pi.custo_calculado,
