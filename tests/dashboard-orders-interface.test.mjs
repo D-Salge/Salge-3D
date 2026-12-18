@@ -31,6 +31,7 @@ function mount(initial) {
       return [states[index], next => { states[index] = next }]
     } },
     'next/link': { default: 'a' },
+    './CapaProduto': { CapaProduto: 'capa-produto' },
   }
   const context = vm.createContext({ exports: {}, require: name => mocks[name] ?? require(name) })
   new vm.Script(code).runInContext(context)
@@ -38,6 +39,7 @@ function mount(initial) {
   render()
   return {
     preview: () => find(tree, n => n.props?.id === 'pedido-preview'),
+    foto: () => find(tree, n => n.type === 'capa-produto')?.props.fotoId,
     select(id) { const button = find(tree, n => n.type === 'button' && n.props['aria-controls'] === 'pedido-preview' && text(n).includes(`ORC-${id}`)); assert.ok(button); button.props.onClick(); render() },
     filter(label) { const button = find(tree, n => n.type === 'button' && n.props['aria-controls'] === undefined && text(n).startsWith(label)); assert.ok(button); button.props.onClick(); render() },
     search(value) { find(tree, n => n.type === 'input').props.onChange({ target: { value } }); render() },
@@ -46,6 +48,13 @@ function mount(initial) {
     link: () => find(tree, n => n.type === 'a' && text(n).startsWith('Abrir pedido'))?.props.href,
   }
 }
+
+test('miniatura da lista acompanha a escolha e a remoção da foto do pedido', () => {
+  const ui = mount([order(1, { foto_capa_id: 42, arquivo_3mf_id: 3 })])
+  assert.equal(ui.foto(), 42)
+  ui.update([order(1, { foto_capa_id: null, arquivo_3mf_id: 3 })])
+  assert.equal(ui.foto(), null)
+})
 
 test('a seleção atualiza a prévia, valores e link do pedido; filtro e atualização nunca deixam prévia fora da lista', () => {
   const ui = mount([order(1), order(2, { orcamento_status: 'Rascunho', total_recebido: 0 }), order(3, { status: 'Finalizado' })])

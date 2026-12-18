@@ -597,7 +597,52 @@ async function executarTestesPermissoesActions(baseUrl, db, dados, actions) {
   assert.equal(db.prepare('SELECT nome FROM tenants WHERE id = ?').get(dados.tenantB).nome, 'Empresa B atualizada por HTTP')
 }
 
-async function testarPrevia3mf(baseUrl, dados, db) {
+async function testarFotoCapa(baseUrl, dados, db, action, foto, id3mf) {
+  const pedido = dados.pedidoAdministrador
+  const { adminA, operadorA, visualizadorA, adminB } = dados.sessoes
+  const headers = { Cookie: `salge_session=${adminA}` }
+  const form = new FormData()
+  form.set('arquivo', new Blob([foto], { type: 'image/png' }), 'montagem.png')
+  const upload = await fetch(`${baseUrl}/api/pedidos/${pedido}/arquivos`, { method: 'POST', headers, body: form })
+  assert.equal(upload.status, 200)
+  const { id } = await upload.json()
+  const caminho = `/api/arquivos/${id}/capa`
+  const escolher = async (token, arquivo, alvo = pedido) => {
+    const resposta = await fetch(`${baseUrl}/pedidos/${alvo}`, {
+      method: 'POST', headers: { Accept: 'text/x-component', 'Content-Type': 'text/plain;charset=UTF-8',
+        Origin: baseUrl, 'Next-Action': action, Cookie: `salge_session=${token}` },
+      body: JSON.stringify([alvo, arquivo]),
+    })
+    await resposta.text()
+  }
+  const capas = () => db.prepare('SELECT pedido_id, arquivo_id FROM pedido_fotos_capa').all()
+  await escolher(visualizadorA, id)
+  await escolher(adminB, id)
+  await escolher(adminA, id, dados.pedidoOperador)
+  await escolher(adminA, id3mf)
+  assert.deepEqual(capas(), [])
+  await escolher(operadorA, id)
+  assert.deepEqual(capas(), [{ pedido_id: pedido, arquivo_id: id }])
+  for (const rota of [`/pedidos/${pedido}`, '/producao', '/pedidos']) {
+    const html = await (await fetch(baseUrl + rota, { headers })).text()
+    assert.ok(html.includes(`src="${caminho}"`), `Foto com cores originais em ${rota}`)
+  }
+  assert.equal((await fetch(baseUrl + caminho)).status, 401)
+  assert.equal((await fetch(baseUrl + caminho, { headers: { Cookie: `salge_session=${adminB}` } })).status, 404)
+  const imagem = await fetch(baseUrl + caminho, { headers })
+  assert.equal(imagem.headers.get('content-type'), 'image/webp')
+  const rgba = await sharp(Buffer.from(await imagem.arrayBuffer())).ensureAlpha().raw().toBuffer()
+  assert.ok(rgba[3] === 0 && rgba[(24 * 48 + 24) * 4] > 220, 'Transparência e laranja preservados com PETG preto')
+  await escolher(adminA, null)
+  assert.deepEqual(capas(), [])
+  await escolher(adminA, id)
+  assert.equal(capas().length, 1)
+  db.prepare('DELETE FROM arquivos_producao WHERE id = ?').run(id)
+  assert.deepEqual(capas(), [])
+  assert.equal((await fetch(baseUrl + caminho, { headers })).status, 404)
+}
+
+async function testarPrevia3mf(baseUrl, dados, db, actions) {
   const zip = new JSZip()
   const png = await sharp({ create: { width: 24, height: 16, channels: 3, background: '#f97316' } }).png().toBuffer()
   const mesa = await sharp({ create: { width: 48, height: 48, channels: 4, background: '#0000' } })
@@ -635,6 +680,8 @@ async function testarPrevia3mf(baseUrl, dados, db) {
   const capaUrl = `/api/impressoras/monitoramento?capaPedido=${capaId}&enquadrar=1`
   const capaPreta = capaUrl + '&cor=24262d'
   assert.ok((await producao()).includes(`src="${capaPreta.replaceAll('&', '&amp;')}"`), 'Kanban mantém o preto com capa salva')
+  await testarFotoCapa(baseUrl, dados, db, actions.foto, mesa, id)
+  assert.ok((await producao()).includes(`src="${capaPreta.replaceAll('&', '&amp;')}"`), 'Exclusão da foto restaura a capa automática')
   const respostaCapa = await fetch(baseUrl + capaPreta, { headers })
   assert.equal(respostaCapa.status, 200)
   const pixels = await sharp(Buffer.from(await respostaCapa.arrayBuffer())).raw().toBuffer()
@@ -689,6 +736,7 @@ try {
   await executarNode([NEXT_BIN, 'build', '--webpack'], ROOT, { env: ambienteTeste })
   const manifesto = JSON.parse(await readFile(join(ROOT, '.next', 'server', 'server-reference-manifest.json'), 'utf8'))
   const actions = {
+    foto: idDaAction(manifesto, 'definirFotoCapa', 'arquivos-checklists.ts'),
     gerar: idDaAction(manifesto, 'gerarLinkPortal'),
     responder: idDaAction(manifesto, 'responderOrcamentoPortal'),
     criarPedido: idDaAction(manifesto, 'criarPedido', 'pedidos.ts'),
@@ -717,7 +765,7 @@ try {
   await esperarServidor(baseUrl, servidor, () => saidaServidor)
   db = new Database(caminhoBanco)
   db.pragma('foreign_keys = ON')
-  await testarPrevia3mf(baseUrl, dados, db)
+  await testarPrevia3mf(baseUrl, dados, db, actions)
   await executarTestesInterfaceHttp(baseUrl, dados.sessoes.adminA)
   await executarTestesHttp(baseUrl, db, dados, actions)
   await executarTestesPlates(baseUrl, db, dados, actions)

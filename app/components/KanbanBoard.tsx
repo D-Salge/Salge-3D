@@ -192,7 +192,7 @@ export function KanbanBoard({ pedidos }: KanbanBoardProps) {
                     <Link href={`/pedidos/${pedido.id}`}
                       className={pedido.status === "Imprimindo" ? "sg-job-picture sg-job-printing" : "sg-job-picture"}
                       aria-label={pedido.nome_da_peca}>
-                      <CapaProduto arquivoId={pedido.arquivo_3mf_id} capaId={pedido.capa_id}
+                      <CapaProduto fotoId={pedido.foto_capa_id} arquivoId={pedido.arquivo_3mf_id} capaId={pedido.capa_id}
                         capaProdutoId={pedido.capa_produto_id} cor={coresDoPedido(pedido.materiais)[0]?.hex}/>
                     </Link>
                     <Link

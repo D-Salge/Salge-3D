@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useState } from "react";
-import Image from "next/image";
+import { CapaProduto } from "./CapaProduto";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -74,7 +74,6 @@ export function DashboardOrders({ pedidos, completo = false }: { pedidos: Pedido
 
   const [aberto, setAberto] = useState(false);
   const [filtrando, setFiltrando] = useState(false);
-  const [falhas, setFalhas] = useState<number[]>([]);
   const expandido = completo || filtrando;
   const linhas = expandido ? visiveis : visiveis.slice(0, 5);
 
@@ -103,16 +102,14 @@ export function DashboardOrders({ pedidos, completo = false }: { pedidos: Pedido
           <span>Nº</span><span>Produto</span><span>Cliente</span><span>Status</span><span>Valor</span><span/>
         </div>
         {linhas.map(p=>{
-          const capa = p.capa_id ?? (!p.arquivo_3mf_id ? p.capa_produto_id : null);
-          const id = capa ? -capa : p.arquivo_3mf_id;
           const ativa=aberto && selecionado.id===p.id;
           return <Fragment key={p.id}>
             <button className="sg-order-row" aria-controls="pedido-preview"
             aria-expanded={ativa} onClick={()=>{setSelecionadoId(p.id);setAberto(!ativa)}}>
             <span title={p.numero_orcamento ?? String(p.id)}>{p.numero_orcamento || "#"+p.id}</span>
-            <span><i className="sg-thumb">{id&&!falhas.includes(id)?
-              <Image alt="" src={capa ? `/api/impressoras/monitoramento?capaPedido=${capa}` : `/api/arquivos/${id}/previa?plate=capa`} unoptimized width={36} height={36} onError={()=>setFalhas(v=>[...v,id])}/>:
-              <Box size={18}/>}</i><b>{p.nome_da_peca}</b></span>
+            <span><i className="sg-thumb"><CapaProduto compacta fotoId={p.foto_capa_id}
+              capaId={p.capa_id} arquivoId={p.arquivo_3mf_id} capaProdutoId={p.capa_produto_id}/>
+            </i><b>{p.nome_da_peca}</b></span>
             <span>{p.cliente_nome}</span>
             <span className={`sg-badge ${corStatus(p)}`}>{estado(p)==="Fila"?"Na fila":estado(p)}</span>
             <span>{moeda(p.valor_total_cobrado)}</span>

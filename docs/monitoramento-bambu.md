@@ -58,6 +58,14 @@ A migração 39 preserva os vínculos existentes e permite guardar a miniatura P
 
 Terminar uma plate não conclui o pedido. A conclusão, as peças aprovadas, os consumos reais, os custos e o estoque continuam pelo fluxo de conferência existente. O monitor não incrementa quantidades nem executa baixas.
 
+## Foto do produto montado
+
+Em **Pedido → Arquivos de produção**, envie uma imagem PNG, JPG ou WebP de até 25 MB e 48 megapixels. Use um nome diferente do projeto 3MF, como `Capa do suporte montado`, para manter os dois arquivos ativos. Clique em **Usar como capa** ao lado da imagem.
+
+A foto tem prioridade sobre as prévias automáticas nos detalhes, na lista de pedidos e no Kanban. Ela preserva as cores e a transparência mesmo quando o pedido usa vários filamentos. A escolha vale apenas para esse pedido e para a versão selecionada da imagem.
+
+Administradores e operadores podem escolher outra imagem ou clicar em **Voltar à prévia automática** sem excluir o arquivo. Excluir a imagem também restaura a prévia automática de todos os pedidos que a utilizavam. As mesas do 3MF continuam disponíveis e o monitor da impressora não muda.
+
 ## Cor da prévia no pedido
 
 O pedido simula a cor do filamento com a mesma paleta do estoque. Para especificar um tom, inclua o código hexadecimal no campo **Cor** do filamento, por exemplo `Azul #2463EB`. Sem uma cor reconhecida, o ERP mantém a prévia original.

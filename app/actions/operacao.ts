@@ -143,6 +143,7 @@ export interface ParcelaPedido {
 }
 
 export interface PedidoDetalhes {
+  foto_capa_id?: number | null
   capa_id?: number | null
   id: number
   numero_orcamento: string
@@ -640,6 +641,7 @@ export async function getPedidoDetalhes(pedidoId: number): Promise<PedidoDetalhe
 
   const pedido = db.prepare(`
     SELECT p.*, c.nome AS cliente_nome, c.telefone AS cliente_telefone,
+      (SELECT fc.arquivo_id FROM pedido_fotos_capa fc WHERE fc.pedido_id=p.id AND fc.tenant_id=p.tenant_id) AS foto_capa_id,
       (SELECT cp.id FROM pedido_capas_bambu cp WHERE cp.tenant_id=p.tenant_id
         AND cp.pedido_id=p.id ORDER BY cp.id DESC LIMIT 1) AS capa_id,
       c.email AS cliente_email, imp.nome AS impressora_nome,
