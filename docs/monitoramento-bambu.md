@@ -62,7 +62,9 @@ Terminar uma plate não conclui o pedido. A conclusão, as peças aprovadas, os 
 
 O pedido simula a cor do filamento com a mesma paleta do estoque. Para especificar um tom, inclua o código hexadecimal no campo **Cor** do filamento, por exemplo `Azul #2463EB`. Sem uma cor reconhecida, o ERP mantém a prévia original.
 
-Se houver várias cores disponíveis, a primeira exibida é a de maior peso previsto. Em **Cor da prévia**, escolha outra cor ou **Original do projeto**. A simulação aplica uma cor por vez à imagem inteira e preserva a transparência. A escolha não altera o pedido, o arquivo nem a imagem no monitor da impressora.
+Se houver várias cores disponíveis, o pedido e o cartão em **Produção** exibem a de maior peso previsto. O cartão aplica a mesma cor à prévia do 3MF e às capas salvas pela impressora. A simulação aplica uma cor por vez à imagem inteira e preserva a transparência.
+
+Em **Cor da prévia**, escolha outra cor ou **Original do projeto** para comparar dentro do pedido. Essa escolha temporária não altera o cartão de Produção, o arquivo nem a imagem no monitor da impressora.
 
 ## Escolher uma imagem manualmente (opcional)
 

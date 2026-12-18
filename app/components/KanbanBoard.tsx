@@ -17,7 +17,8 @@ import {
   PackageCheck,
   Play,
 } from "lucide-react";
-import type { PedidoResumo } from "@/app/actions/pedidos";
+import type { PedidoKanban } from "@/app/actions/pedidos";
+import { coresDoPedido } from "@/lib/cores-filamento.mjs";
 import { atualizarStatusPedido } from "@/app/actions/pedidos";
 import {
   atualizarPrioridadeProducao,
@@ -31,7 +32,7 @@ import { vincularImpressaoBambu } from "@/app/actions/bambu";
 import type { ResumoBambu } from "@/lib/bambu-monitor";
 
 interface KanbanBoardProps {
-  pedidos: PedidoResumo[];
+  pedidos: PedidoKanban[];
 }
 
 const COLUNAS = [
@@ -60,7 +61,7 @@ function Progresso({ monitor }: { monitor: ResumoBambu }) {
   </div>;
 }
 
-function VincularCartao({ pedido, monitor }: { pedido: PedidoResumo; monitor: ResumoBambu }) {
+function VincularCartao({ pedido, monitor }: { pedido: PedidoKanban; monitor: ResumoBambu }) {
   const leituras = useContext(LeiturasKanban);
   const [confirmando, setConfirmando] = useState(false);
   const [enviando, setEnviando] = useState(false);
@@ -119,7 +120,7 @@ export function KanbanBoard({ pedidos }: KanbanBoardProps) {
 
   function alterarPrioridade(
     pedidoId: number,
-    prioridade: PedidoResumo["prioridade_producao"],
+    prioridade: PedidoKanban["prioridade_producao"],
   ) {
     startTransition(async () => {
       const result = await atualizarPrioridadeProducao(pedidoId, prioridade);
@@ -192,7 +193,7 @@ export function KanbanBoard({ pedidos }: KanbanBoardProps) {
                       className={pedido.status === "Imprimindo" ? "sg-job-picture sg-job-printing" : "sg-job-picture"}
                       aria-label={pedido.nome_da_peca}>
                       <CapaProduto arquivoId={pedido.arquivo_3mf_id} capaId={pedido.capa_id}
-                        capaProdutoId={pedido.capa_produto_id}/>
+                        capaProdutoId={pedido.capa_produto_id} cor={coresDoPedido(pedido.materiais)[0]?.hex}/>
                     </Link>
                     <Link
                       href={`/pedidos/${pedido.id}`}
@@ -231,7 +232,7 @@ export function KanbanBoard({ pedidos }: KanbanBoardProps) {
                           alterarPrioridade(
                             pedido.id,
                             event.target
-                              .value as PedidoResumo["prioridade_producao"],
+                              .value as PedidoKanban["prioridade_producao"],
                           )
                         }
                         className="h-7 flex-1 rounded-md border border-border bg-background px-2 text-[10px] text-secondary-foreground disabled:opacity-40"
@@ -304,12 +305,7 @@ export function KanbanBoard({ pedidos }: KanbanBoardProps) {
                   {/* Materiais - Badges com verificação de estoque */}
                   <div className="flex flex-wrap gap-1.5">
                     {pedido.materiais
-                      .split("///")
-                      .filter((m) => m !== "")
-                      .map((matRaw, i) => {
-                        const [nome, pesoStr, estoqueStr] = matRaw.split("|");
-                        const peso = Number(pesoStr) || 0;
-                        const estoque = Number(estoqueStr) || 0;
+                      .map(({ nome, peso_gasto_gramas: peso, estoque }, i) => {
                         const semEstoque = estoque < peso;
 
                         return (

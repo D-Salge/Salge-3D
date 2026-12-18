@@ -1312,11 +1312,15 @@ export async function atualizarOrcamento(pedidoId: number, data: CriarPedidoInpu
 
 // --- Kanban (Producao) ---
 
-export async function getPedidosKanban(): Promise<PedidoResumo[]> {
+export type PedidoKanban = Omit<PedidoResumo, 'materiais'> & {
+  materiais: Array<{ nome: string; cor: string; peso_gasto_gramas: number; estoque: number }>
+}
+
+export async function getPedidosKanban(): Promise<PedidoKanban[]> {
   const sessao = await exigirSessao()
   const TENANT_ID = sessao.tenantId
 
-  return db
+  const pedidos = db
     .prepare(
       `SELECT
          p.id, p.impressora_id, capas.capa_id, capas.capa_produto_id,
@@ -1327,17 +1331,15 @@ export async function getPedidosKanban(): Promise<PedidoResumo[]> {
          p.nome_da_peca,
          c.nome  AS cliente_nome,
          c.telefone AS cliente_telefone,
-         COALESCE(
-           (SELECT GROUP_CONCAT(
-               f.material || ' ' || f.cor || '|' ||
-               pf.peso_gasto_gramas || '|' ||
-               COALESCE(f.estoque_gramas, f.peso_rolo_gramas),
-               '///'
-             )
-            FROM pedido_filamentos pf
-            JOIN filamentos f ON f.id = pf.filamento_id
-            WHERE pf.pedido_id = p.id), ''
-         ) AS materiais,
+         (SELECT json_group_array(json_object(
+            'nome', f.material || ' ' || f.cor,
+            'cor', f.cor,
+            'peso_gasto_gramas', pf.peso_gasto_gramas,
+            'estoque', COALESCE(f.estoque_gramas, f.peso_rolo_gramas)
+          ) ORDER BY pf.id)
+          FROM pedido_filamentos pf
+          JOIN filamentos f ON f.id = pf.filamento_id AND f.tenant_id = p.tenant_id
+          WHERE pf.pedido_id = p.id) AS materiais,
          COALESCE(
            (SELECT SUM(pf.peso_gasto_gramas)
             FROM pedido_filamentos pf
@@ -1401,6 +1403,7 @@ export async function getPedidosKanban(): Promise<PedidoResumo[]> {
          COALESCE(p.ordem_fila, p.id), p.data_pedido ASC`
     )
     .all(TENANT_ID, TENANT_ID) as PedidoResumo[]
+  return pedidos.map(pedido => ({ ...pedido, materiais: JSON.parse(pedido.materiais) }))
 }
 
 export async function atualizarStatusPedido(pedidoId: number, novoStatus: string): Promise<ActionResult> {
