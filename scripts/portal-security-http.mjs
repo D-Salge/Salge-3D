@@ -597,7 +597,7 @@ async function executarTestesPermissoesActions(baseUrl, db, dados, actions) {
   assert.equal(db.prepare('SELECT nome FROM tenants WHERE id = ?').get(dados.tenantB).nome, 'Empresa B atualizada por HTTP')
 }
 
-async function testarPrevia3mf(baseUrl, dados) {
+async function testarPrevia3mf(baseUrl, dados, db) {
   const zip = new JSZip()
   const png = await sharp({ create: { width: 24, height: 16, channels: 3, background: '#f97316' } }).png().toBuffer()
   const mesa = await sharp({ create: { width: 48, height: 48, channels: 4, background: '#0000' } })
@@ -613,13 +613,38 @@ async function testarPrevia3mf(baseUrl, dados) {
   const pedido = await fetch(`${baseUrl}/pedidos/${dados.pedidoAdministrador}`, { headers })
   assert.equal(pedido.status, 200)
   const pagina = await pedido.text()
-  assert.ok(pagina.includes(`src="/api/arquivos/${id}/previa?plate=capa&amp;cor=24262d"`), 'Prévia automática em preto no pedido')
+  const srcPreto = `src="/api/arquivos/${id}/previa?plate=capa&amp;cor=24262d"`
+  assert.ok(pagina.includes(srcPreto), 'Prévia automática em preto no pedido')
   assert.ok(pagina.includes('Original do projeto'))
   const colorida = await fetch(url + '?plate=capa&cor=24262d', { headers })
   assert.equal(colorida.status, 200)
   const pixel = await sharp(Buffer.from(await colorida.arrayBuffer()))
     .extract({ left: 24, top: 24, width: 1, height: 1 }).raw().toBuffer()
   assert.deepEqual([...pixel], [36, 38, 45, 255])
+  const producao = async () => {
+    const resposta = await fetch(baseUrl + '/producao', { headers })
+    assert.equal(resposta.status, 200)
+    return resposta.text()
+  }
+  db.prepare("UPDATE pedidos SET orcamento_status='Aprovado', status='Imprimindo' WHERE id=?").run(dados.pedidoAdministrador)
+  db.prepare("UPDATE filamentos SET material='PETG' WHERE id=?").run(dados.filamentoA)
+  const kanban = await producao()
+  assert.ok(kanban.includes('PETG Preto') && kanban.includes(srcPreto), 'Kanban e pedido exibem a mesma cor do 3MF')
+  const capaId = db.prepare(`INSERT INTO pedido_capas_bambu(tenant_id,pedido_id,origem,plate,png)
+    VALUES(?,?,'cloud',2,?)`).run(dados.tenantA, dados.pedidoAdministrador, mesa).lastInsertRowid
+  const capaUrl = `/api/impressoras/monitoramento?capaPedido=${capaId}&enquadrar=1`
+  const capaPreta = capaUrl + '&cor=24262d'
+  assert.ok((await producao()).includes(`src="${capaPreta.replaceAll('&', '&amp;')}"`), 'Kanban mantém o preto com capa salva')
+  const respostaCapa = await fetch(baseUrl + capaPreta, { headers })
+  assert.equal(respostaCapa.status, 200)
+  const pixels = await sharp(Buffer.from(await respostaCapa.arrayBuffer())).raw().toBuffer()
+  assert.deepEqual([...pixels.subarray(0, 4)], [36, 38, 45, 255])
+  assert.equal((await fetch(baseUrl + capaUrl + '&cor=invalida', { headers })).status, 400)
+  db.prepare('DELETE FROM pedido_capas_bambu WHERE id=?').run(capaId)
+  db.prepare("UPDATE filamentos SET cor='Desconhecida' WHERE id=?").run(dados.filamentoA)
+  assert.ok((await producao()).includes(`src="/api/arquivos/${id}/previa?plate=capa"`), 'Cor desconhecida preserva a capa')
+  db.prepare("UPDATE filamentos SET material='PLA', cor='Preto' WHERE id=?").run(dados.filamentoA)
+  db.prepare("UPDATE pedidos SET orcamento_status='Rascunho', status='Fila' WHERE id=?").run(dados.pedidoAdministrador)
   assert.equal((await fetch(url + '?plate=2&cor=red', { headers })).status, 400)
   assert.equal((await fetch(url + '?plate=capa&cor=24262d', { headers: { Cookie: `salge_session=${dados.sessoes.adminB}` } })).status, 404)
   assert.equal((await fetch(url + '?plate=capa', { headers })).status, 200)
@@ -690,10 +715,9 @@ try {
   servidor.stderr.on('data', (chunk) => { saidaServidor += chunk.toString() })
   const baseUrl = `http://127.0.0.1:${porta}`
   await esperarServidor(baseUrl, servidor, () => saidaServidor)
-  await testarPrevia3mf(baseUrl, dados)
-
   db = new Database(caminhoBanco)
   db.pragma('foreign_keys = ON')
+  await testarPrevia3mf(baseUrl, dados, db)
   await executarTestesInterfaceHttp(baseUrl, dados.sessoes.adminA)
   await executarTestesHttp(baseUrl, db, dados, actions)
   await executarTestesPlates(baseUrl, db, dados, actions)

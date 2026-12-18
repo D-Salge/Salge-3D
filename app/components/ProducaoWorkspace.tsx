@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import type { PlanejamentoProducao } from "@/app/actions/planejamento";
 import type { LoteProducao } from "@/app/actions/lotes-producao";
-import type { PedidoResumo } from "@/app/actions/pedidos";
+import type { PedidoKanban } from "@/app/actions/pedidos";
 import { PrinterGlyph } from "@/app/components/PrinterGlyph";
 
 const views = [
@@ -29,7 +29,7 @@ export function ProducaoWorkspace({
   planning,
 }: {
   plano: PlanejamentoProducao;
-  pedidos: PedidoResumo[];
+  pedidos: PedidoKanban[];
   lotes: LoteProducao[];
   board: ReactNode;
   batches: ReactNode;

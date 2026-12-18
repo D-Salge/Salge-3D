@@ -3,6 +3,7 @@ import { getSessaoAtual } from "@/lib/session";
 import db from "@/lib/db";
 import { estadoCloud, listarHistorico } from "@/lib/bambu-cloud.mjs";
 import { enquadrarCapa } from "@/lib/enquadrar-capa.mjs";
+import { simularCor3mf } from "@/lib/previa-3mf.mjs";
 import { obterImagemBambu, obterMonitoramentoBambu } from "@/lib/bambu-monitor";
 
 export const runtime = "nodejs";
@@ -15,12 +16,15 @@ export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   if (params.has("capaPedido")) {
     const id = Number(params.get("capaPedido"));
+    const cor = params.get("cor");
     const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
-    if (!Number.isSafeInteger(id) || id < 1) return new Response(null, { status: 400, headers });
+    if (!Number.isSafeInteger(id) || id < 1 || (cor !== null && !/^[0-9a-f]{6}$/i.test(cor)))
+      return new Response(null, { status: 400, headers });
     const capa = db.prepare("SELECT png FROM pedido_capas_bambu WHERE tenant_id=? AND id=?")
       .get(session.tenantId, id) as { png: Buffer } | undefined;
     if (!capa) return new Response(null, { status: 404, headers });
-    const png = params.get("enquadrar") === "1" ? await enquadrarCapa(capa.png) : capa.png;
+    const previa = cor ? await simularCor3mf(capa.png, cor) : capa.png;
+    const png = params.get("enquadrar") === "1" ? await enquadrarCapa(previa) : previa;
     return new Response(new Uint8Array(png), { headers: { ...headers, "Content-Type": "image/png" } });
   }
   if (params.has("historico")) {
