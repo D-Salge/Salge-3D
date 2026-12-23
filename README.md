@@ -37,6 +37,16 @@ O fluxo de fabricação antecipada, custo real, reservas e venda de produtos pro
 - Diagnóstico de segurança e prontidão para uma implantação em rede.
 - Sessão renovada durante o uso e exportações isoladas pela empresa autenticada.
 
+## Primeiros passos no painel
+
+Em **Visão Geral**, abra **Primeiros passos**. Depois de concluir as etapas, os mesmos atalhos ficam disponíveis em **Materiais, precificação e peças**. Todos os planos têm acesso, conforme as permissões do usuário.
+
+1. **Materiais**. Descreva a compra, de preferência com um filamento por linha. Por exemplo, “2 rolos de PLA preto da 3DFila, de 1 kg cada, a R$ 90 por rolo”. Confira as sugestões, desmarque o que quiser ignorar e confirme. Material, marca, cor e peso por rolo identificam um cadastro existente. A quantidade soma ao saldo e o preço informado passa a ser o preço de referência. Para preencher custos sem dar entrada em estoque, use zero rolos no cadastro existente. A entrada não gera lançamento financeiro.
+2. **Precificação**. O administrador confere energia, potência, custo da máquina e hora de trabalho. O resumo calcula o custo de uma hora de máquina com energia. As demais opções continuam em Configurações.
+3. **Peças**. Escolha até 30 arquivos G-code ou 3MF fatiados (até 96 MB por 3MF). O leitor busca tempo e gramas por filamento nos comentários do G-code ou no resumo de fatiamento do Bambu Studio. Projetos sem esses dados precisam ser fatiados e exportados novamente. Confira os materiais de cada cor. Cada arquivo gera uma ficha com os totais de todas as placas, sem consumir estoque. O arquivo original permanece no dispositivo. O preço base fica em zero até ser definido.
+
+Para usar **Preencher com IA**, o servidor do ERP precisa do Ollama em `127.0.0.1:11434` com o modelo local `qwen2.5:7b`. A variável de ambiente `SALGE_OLLAMA_MODEL` permite escolher outro modelo local com saída JSON estruturada. Só o texto digitado é enviado ao Ollama. O preenchimento manual funciona sem o serviço.
+
 ## Instalação
 
 ```bash

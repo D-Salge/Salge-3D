@@ -3,6 +3,7 @@
 import db from '@/lib/db'
 import { revalidatePath } from 'next/cache'
 import { exigirPerfil, exigirSessao } from '@/lib/session'
+import { registrarAuditoria } from '@/lib/auditoria'
 
 export interface ConfiguracoesTenant {
   nome: string
@@ -30,6 +31,25 @@ export interface ConfiguracoesTenant {
 export interface ActionResult {
   success: boolean
   message: string
+}
+
+export type BasePreco = Pick<ConfiguracoesTenant,
+  'tarifa_energia_kwh' | 'potencia_impressora_w' | 'custo_hora_maquina' | 'valor_hora_trabalho'>
+
+export async function salvarBasePreco(base: BasePreco): Promise<ActionResult> {
+  const { tenantId, usuarioId } = await exigirPerfil(['admin'])
+  const valores = [base.tarifa_energia_kwh, base.potencia_impressora_w, base.custo_hora_maquina, base.valor_hora_trabalho]
+  if (valores.some(n => !Number.isFinite(n) || n < 0 || n > 1000000) || base.potencia_impressora_w <= 0) {
+    return { success: false, message: 'Verifique os custos e a potência da impressora.' }
+  }
+  db.transaction(() => {
+    db.prepare(`UPDATE tenants SET tarifa_energia_kwh = ?, potencia_impressora_w = ?,
+      custo_hora_maquina = ?, valor_hora_trabalho = ? WHERE id = ?`).run(...valores, tenantId)
+    registrarAuditoria(db, { tenantId, usuarioId, entidade: 'Tenant', entidadeId: tenantId,
+      acao: 'BASE_PRECO', descricao: 'Base de precificação conferida no painel' })
+  }).immediate()
+  for (const rota of ['/', '/configuracoes', '/orcamentos', '/relatorios', '/agenda']) revalidatePath(rota)
+  return { success: true, message: 'Base de precificação salva.' }
 }
 
 export async function getConfiguracoes(): Promise<ConfiguracoesTenant> {

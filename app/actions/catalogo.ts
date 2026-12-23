@@ -6,6 +6,7 @@ import { registrarAuditoria } from '@/lib/auditoria'
 import { gerarCodigoProduto, verificarNomeProduto, mensagemConflitoProduto } from '@/lib/catalogo-cadastro.mjs'
 import { normalizarNomeProduto } from '@/lib/catalogo.mjs'
 import { revalidatePath } from 'next/cache'
+import type { SessaoAtual } from '@/lib/session'
 
 export interface ItemFichaTecnica {
   id?: number
@@ -198,6 +199,62 @@ export async function getCatalogoDados(): Promise<CatalogoDados> {
 
 export async function salvarProdutoCatalogo(id: number | null, data: ProdutoCatalogoInput): Promise<ActionResult> {
   const sessao = await exigirPerfil(['admin', 'operador'])
+  const resultado = gravarProduto(sessao, id, data)
+  if (resultado.success) atualizarCatalogo()
+  return resultado
+}
+
+function atualizarCatalogo() {
+  for (const rota of ['/', '/produtos', '/orcamentos']) revalidatePath(rota)
+}
+
+export interface PecaImportada {
+  nome: string
+  categoria: string
+  segundos: number
+  cores: { itemId: number; gramas: number }[]
+}
+
+export async function importarPecas(pecas: PecaImportada[]): Promise<ActionResult> {
+  const sessao = await exigirPerfil(['admin', 'operador'])
+  if (!Array.isArray(pecas) || !pecas.length || pecas.length > 30) {
+    return { success: false, message: 'Selecione de 1 a 30 peças.' }
+  }
+  let mensagem = 'Não foi possível importar as peças.'
+  try {
+    db.transaction(() => {
+      for (const [i, peca] of pecas.entries()) {
+        mensagem = `Revise a peça ${i + 1} e os materiais de cada cor.`
+        if (!Number.isFinite(peca.segundos) || peca.segundos <= 0 ||
+            !Array.isArray(peca.cores) || !peca.cores.length || peca.cores.length > 100) throw new Error()
+        const consumo = new Map<number, number>()
+        for (const { itemId, gramas } of peca.cores) {
+          if (!Number.isFinite(gramas) || gramas <= 0) throw new Error()
+          consumo.set(itemId, (consumo.get(itemId) ?? 0) + gramas)
+        }
+        const resultado = gravarProduto(sessao, null, {
+          nome: peca.nome, categoria: peca.categoria, descricao: '', precoBaseUnitario: 0,
+          tempoImpressaoHorasUnidade: peca.segundos / 3600,
+          observacoesVersao: 'Tempo e consumo totais do arquivo fatiado. Preço a definir.',
+          impressoraPreferidaId: null, diametroBicoMm: null, alturaCamadaMm: null,
+          unidadesPorPlaca: null, perfilFatiamento: '', placaReferencia: '',
+          itens: Array.from(consumo, ([itemId, quantidadePorUnidade]) =>
+            ({ tipoItem: 'Filamento', itemId, quantidadePorUnidade })),
+        })
+        if (!resultado.success) {
+          mensagem = `${peca.nome} — ${resultado.message}`
+          throw new Error()
+        }
+      }
+    }).immediate()
+  } catch {
+    return { success: false, message: mensagem }
+  }
+  atualizarCatalogo()
+  return { success: true, message: `Peças criadas no catálogo: ${pecas.length}. Simule os preços em Orçamentos.` }
+}
+
+function gravarProduto(sessao: SessaoAtual, id: number | null, data: ProdutoCatalogoInput): ActionResult {
   const TENANT_ID = sessao.tenantId
   const USUARIO_ID = sessao.usuarioId
 
@@ -281,8 +338,6 @@ export async function salvarProdutoCatalogo(id: number | null, data: ProdutoCata
         acao: id ? 'NOVA_VERSAO' : 'CRIAR', descricao: `${nome} · versão ${versao}` })
     })
     salvar.immediate()
-    revalidatePath('/produtos')
-    revalidatePath('/orcamentos')
     return { success: true, message: id ? `Nova versão ${versao} da ficha salva.` : 'Produto e ficha técnica cadastrados.' }
   } catch (error) {
     if (error instanceof Error && error.message === 'NOT_FOUND') return { success: false, message: 'Produto não encontrado.' }
