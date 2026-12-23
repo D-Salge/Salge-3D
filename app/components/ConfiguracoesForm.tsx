@@ -130,7 +130,7 @@ export function ConfiguracoesForm({ initialData }: { initialData: ConfiguracoesT
               ['fator_b2b_recorrente', 'Fator B2B recorrente', '0.01'],
               ['pedido_minimo_b2b', 'Pedido mínimo B2B (R$)', '0.01'],
               ['potencia_impressora_w', 'Potência média (W)', '1'],
-              ['tarifa_energia_kwh', 'Tarifa de energia (R$/kWh)', '0.01'],
+              ['tarifa_energia_kwh', 'Tarifa de energia (R$/kWh)', '0.0001'],
             ] as const).map(([key, label, step]) => (
               <label key={key} className="flex flex-col gap-2">
                 <span className="text-xs font-medium text-secondary-foreground">{label}</span>

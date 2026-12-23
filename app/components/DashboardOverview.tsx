@@ -10,10 +10,12 @@ import { BambuMonitor } from "./BambuMonitor";
 
 const moeda = (n: number) => n.toLocaleString("pt-BR", {style:"currency",currency:"BRL"});
 
-export function DashboardOverview({stats,visual,pedidos,pendencias}: {
+export function DashboardOverview({stats,visual,pedidos,pendencias,children}: {
+  children?: React.ReactNode;
   stats: DashboardStats; visual: DashboardVisual; pedidos: PedidoResumo[]; pendencias: PendenciaCentral[];
 }) {
   return <div className="sg-overview">
+    {children}
     <DashboardChart visual={visual}>
       <BambuMonitor bancada={visual.impressoras}/>
     </DashboardChart>

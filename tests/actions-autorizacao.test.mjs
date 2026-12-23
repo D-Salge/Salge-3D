@@ -135,6 +135,51 @@ function base(t) {
   return { db, admin, operador }
 }
 
+test('conferência adiciona apenas rolos novos, corrige custo sem mexer no saldo e reverte lote inválido', async t => {
+  const { db, operador } = base(t)
+  const { confirmarFilamentos } = operador.carregar('app/actions/filamentos.ts')
+  const atual = { id: 2, material: 'PLA', marca: '', cor: 'Material B', gramas: 1000, rolos: 0, preco: 90 }
+  const novo = { ...atual, id: null, marca: 'Marca', cor: 'Azul', gramas: 750, rolos: 3 }
+  assert.equal((await confirmarFilamentos([novo, { ...atual, id: 1 }])).success, false)
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM filamentos').get().n, 2)
+  assert.equal((await confirmarFilamentos([atual, novo])).success, true)
+  assert.deepEqual(db.prepare('SELECT preco_rolo, estoque_gramas FROM filamentos WHERE id=2').get(),
+    { preco_rolo: 90, estoque_gramas: 500 })
+  assert.equal(db.prepare('SELECT saldo_gramas FROM lotes_filamento WHERE tenant_id=2').get().saldo_gramas, 2250)
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM movimentos_estoque WHERE tenant_id=2').get().n, 1)
+  assert.equal((await confirmarFilamentos([novo])).success, false)
+  assert.equal((await confirmarFilamentos([{ ...atual, rolos: 1 }])).success, true)
+  assert.equal(db.prepare('SELECT estoque_gramas FROM filamentos WHERE id=2').get().estoque_gramas, 1500)
+})
+
+test('base de preço preserva demais configurações e aceita tarifa com três casas', async t => {
+  const { db, admin, operador } = base(t)
+  const valores = { tarifa_energia_kwh: 1.125, potencia_impressora_w: 200, custo_hora_maquina: 2, valor_hora_trabalho: 20 }
+  await assert.rejects(operador.carregar('app/actions/configuracoes.ts').salvarBasePreco(valores), /FORBIDDEN/)
+  const acoes = admin.carregar('app/actions/configuracoes.ts')
+  const antes = await acoes.getConfiguracoes()
+  assert.equal((await acoes.salvarBasePreco({ ...valores, tarifa_energia_kwh: -1 })).success, false)
+  assert.equal((await acoes.salvarBasePreco(valores)).success, true)
+  assert.deepEqual(await acoes.getConfiguracoes(), { ...antes, ...valores })
+  assert.equal(db.prepare('SELECT tarifa_energia_kwh FROM tenants WHERE id=1').get().tarifa_energia_kwh, 0.92)
+})
+
+test('importação é atômica, protege empresas e agrega gramas sem precificar nem baixar estoque', async t => {
+  const { db, operador } = base(t)
+  const { importarPecas, getCatalogoDados } = operador.carregar('app/actions/catalogo.ts')
+  const peca = { nome: 'Suporte', categoria: 'Mesa', segundos: 5400, cores: [{ itemId: 2, gramas: 20 }, { itemId: 2, gramas: 32 }] }
+  assert.equal((await importarPecas([peca, { ...peca, nome: 'Outro', cores: [{ itemId: 1, gramas: 10 }] }])).success, false)
+  assert.equal((await importarPecas([peca, peca])).success, false)
+  assert.equal((await getCatalogoDados()).produtos.length, 0)
+  assert.equal((await importarPecas([peca, { ...peca, nome: 'Base' }])).success, true)
+  const { produtos } = await getCatalogoDados()
+  assert.equal(produtos.length, 2)
+  assert.equal(produtos[0].preco_base_unitario, 0)
+  assert.equal(produtos[0].tempo_impressao_horas_unidade, 1.5)
+  assert.equal(produtos[0].itens[0].quantidade_por_unidade, 52)
+  assert.equal(db.prepare('SELECT estoque_gramas FROM filamentos WHERE id=2').get().estoque_gramas, 500)
+})
+
 test('consultas de materiais, clientes, pedidos e resumo usam a empresa da sessão', async t => {
   const f = base(t)
   const consultas = [
