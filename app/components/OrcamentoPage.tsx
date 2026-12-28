@@ -269,9 +269,12 @@ export function OrcamentoPage({
     if (leitura.progresso || isPending || !arquivos.length) return
     const lote = destino === 'lote'
     const mesa = destino === 'mesa'
+    const soModelos = lote && juntos
     const erros: string[] = []
     let importados = 0
     let pendentes = 0
+    let semConsumo = 0
+    let imagens = 0
     if (arquivos.length > (lote ? 30 : 1)) {
       setLeitura({ destino, progresso: '', erros: [lote ? 'Escolha até 30 arquivos por vez.' : 'Escolha um único arquivo.'] })
       return
@@ -292,11 +295,12 @@ export function OrcamentoPage({
             alterarLinhaKit(destino.slice('imagem-'.length), { miniatura })
             return
           }
-          const dados = await lerImpressaoKit(arquivo, filamentos, !mesa)
+          const dados = await lerImpressaoKit(arquivo, filamentos, mesa ? 'mesa' : soModelos ? 'modelo' : 'peca')
           if (!mesa && dados.cores.length > 16) throw new Error('Cada modelo aceita até 16 filamentos.')
-          const origem = `${arquivo.name} · ${formatarDuracao(dados.segundos)} no fatiador`
+          const origem = dados.segundos ? `${arquivo.name} · ${formatarDuracao(dados.segundos)} no fatiador` : ''
           const cores = dados.cores.map(cor => ({ ...cor, id: gerarIdentificadorOperacao('cor') }))
           if (mesa) {
+            if (dados.minutos === null) throw new Error('Informe o tempo e o consumo da mesa.')
             setTempoHoras(dados.minutos / 60)
             setMateriais(cores.map(cor => ({
               id: cor.id, filamentoId: cor.filamento, pesoGasto: cor.gramas, origem: cor.origem, hex: cor.hex,
@@ -304,25 +308,30 @@ export function OrcamentoPage({
             setArquivoMesa(origem)
             continue
           }
-          const ficha = { minutos: dados.minutos, cores, arquivo: origem }
+          const ficha = dados.minutos === null ? null : { minutos: dados.minutos, cores, arquivo: origem }
           // No lote, preserve modelos já preenchidos. Nunca associe arquivos apenas pela ordem.
           const chave = normalizarChaveTexto(dados.nome)
           let posicao = lote
-            ? linhas.findIndex(linha => semFicha(linha) && normalizarChaveTexto(linha.nome) === chave)
+            ? linhas.findIndex(linha => (!ficha || semFicha(linha)) && normalizarChaveTexto(linha.nome) === chave)
             : linhas.findIndex(linha => linha.id === destino)
           if (lote && posicao < 0) {
             if (linhas.some(linha => normalizarChaveTexto(linha.nome) === chave)) {
               throw new Error('Já existe um modelo com esse nome e dados de impressão. Use o botão do modelo para substituí-los.')
             }
-            posicao = linhas.findIndex(linha => semFicha(linha) && !linha.nome.trim() && linha.preco === '' && linha.quantidade === 1)
+            posicao = linhas.findIndex(linha => semFicha(linha) && !linha.miniatura && !linha.nome.trim() && linha.preco === '' && linha.quantidade === 1)
           }
-          if (posicao >= 0) {
-            const anterior = linhas[posicao]
-            linhas[posicao] = { ...anterior, nome: anterior.nome.trim() || dados.nome, ficha, miniatura: dados.miniatura }
-          } else if (lote) {
+          if (posicao < 0) {
+            if (!lote) throw new Error('Modelo não encontrado.')
             if (linhas.length >= 100) throw new Error('O kit já atingiu 100 modelos.')
-            linhas.push({ ...novaLinhaKit(dados.nome), ficha, miniatura: dados.miniatura })
+            posicao = linhas.push(novaLinhaKit(dados.nome)) - 1
           }
+          const anterior = linhas[posicao]
+          linhas[posicao] = {
+            ...anterior, nome: anterior.nome.trim() || dados.nome, ficha: ficha ?? anterior.ficha,
+            miniatura: lote ? anterior.miniatura ?? dados.miniatura : dados.miniatura ?? anterior.miniatura,
+          }
+          if (dados.miniatura) imagens++
+          if (!ficha) semConsumo++
           importados++
           pendentes += cores.filter(cor => !cor.filamento).length
         } catch (erro) {
@@ -333,10 +342,16 @@ export function OrcamentoPage({
     } catch {
       erros.push('Não foi possível abrir o leitor. Recarregue a página e tente novamente.')
     } finally {
-      const resumo = lote && importados
-        ? `Importados ${importados} de ${arquivos.length} arquivos. ${pendentes ? 'Escolha os filamentos em aberto.' : 'Confira as cores sugeridas.'}`
+      let resumo
+      if (lote && importados) {
+        resumo = `Arquivos importados: ${importados} de ${arquivos.length}. Com prévia: ${imagens}.`
+        if (soModelos) resumo += ' Os totais da mesa foram preservados.'
+        else if (importados > semConsumo) resumo += pendentes ? ' Escolha os filamentos em aberto.' : ' Confira as cores sugeridas.'
+      }
+      const aviso = semConsumo && !soModelos
+        ? `Sem dados completos de impressão: ${semConsumo}. Preencha o tempo e o consumo que faltam ou importe o 3MF fatiado. Para uma única mesa, use “Todos juntos”.`
         : undefined
-      setLeitura({ destino, progresso: '', erros, resumo })
+      setLeitura({ destino, progresso: '', erros, resumo, aviso })
     }
   }
 
@@ -1049,7 +1064,11 @@ export function OrcamentoPage({
                           { nome: 'Cálculo por plates', ativo: modoCalculo === 'Plates', acao: ativarModoPlates },
                         ].map(opcao => (
                           <button key={opcao.nome} type="button" aria-pressed={opcao.ativo}
-                            onClick={() => { opcao.acao(); setErrorMsg('') }}
+                            onClick={() => {
+                              opcao.acao()
+                              setErrorMsg('')
+                              if (!opcao.ativo) setLeitura({ destino: '', progresso: '', erros: [] })
+                            }}
                             className="flex-1 whitespace-nowrap rounded-md px-2 py-2 text-xs font-medium text-muted-foreground aria-pressed:bg-accent/15 aria-pressed:text-accent">
                             {opcao.nome}
                           </button>
@@ -1062,12 +1081,13 @@ export function OrcamentoPage({
                             ? 'Em Materiais e produção, informe uma única vez os totais do fatiador para o pedido inteiro.'
                             : 'Informe os dados de cada placa em Materiais e produção.'}
                       </p>
-                      {porModelo && (
+                      {(porModelo || juntos) && (
                         <div className="space-y-2 rounded-xl border border-dashed border-border p-3">
-                          <SeletorFatiado destino="lote" rotulo="Importar vários 3MF" leitura={leitura} importar={importarFatiados} />
+                          <SeletorFatiado destino="lote" rotulo="Importar vários 3MF" leitura={leitura} importar={importarFatiados} soModelos={juntos} />
                           <p className="text-xs leading-5 text-muted-foreground">
-                            Selecione até 30 arquivos fatiados, um por modelo. Inclua apenas uma unidade por arquivo.
-                            Todas as placas são somadas. Confira as cores e o tempo arredondado ao minuto.
+                            Selecione até 30 arquivos, um por modelo. O nome e a prévia disponível vêm do 3MF.{' '}
+                            {juntos ? 'Para preencher tempo e consumo, importe a mesa fatiada em Materiais e produção.'
+                              : 'Para trazer tempo e gramas, exporte o 3MF fatiado com uma unidade por arquivo. Todas as placas são somadas.'}
                           </p>
                         </div>
                       )}

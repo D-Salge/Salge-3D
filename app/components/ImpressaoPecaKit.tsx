@@ -5,21 +5,21 @@ import { gerarIdentificadorOperacao } from '@/lib/identificador-operacao'
 
 type Cor = { id: string; filamento: string; gramas: number | ''; origem?: string; hex?: string }
 export type FichaPeca = { minutos: number; cores: Cor[]; arquivo?: string }
-export type LeituraKit = { destino: string; progresso: string; erros: string[]; resumo?: string }
+export type LeituraKit = { destino: string; progresso: string; erros: string[]; resumo?: string; aviso?: string }
 export type ImportacaoKit = {
   leitura: LeituraKit
   importar: (arquivos: File[], destino: string) => Promise<void>
 }
 
-export function SeletorFatiado({ destino, rotulo, leitura, importar, arquivo }: ImportacaoKit & {
-  destino: string; rotulo: string; arquivo?: string
+export function SeletorFatiado({ destino, rotulo, leitura, importar, arquivo, soModelos }: ImportacaoKit & {
+  destino: string; rotulo: string; arquivo?: string; soModelos?: boolean
 }) {
   const local = leitura.destino === destino
   return (
     <div className="min-w-0 space-y-1 text-xs">
       <label className="relative inline-flex cursor-pointer items-center gap-1.5 overflow-hidden rounded-lg border border-border bg-background px-3 py-2 font-medium hover:border-accent focus-within:ring-2 focus-within:ring-accent">
         <FileUp size={15} /> {rotulo}
-        <input type="file" accept=".3mf,.gcode" multiple={destino === 'lote'}
+        <input type="file" accept={soModelos ? '.3mf' : '.3mf,.gcode'} multiple={destino === 'lote'}
           className="absolute inset-0 w-full cursor-pointer opacity-0" aria-label={rotulo}
           disabled={Boolean(leitura.progresso)}
           onChange={e => {
@@ -30,6 +30,7 @@ export function SeletorFatiado({ destino, rotulo, leitura, importar, arquivo }: 
       </label>
       {local && leitura.progresso && <p role="status" className="break-all text-accent">{leitura.progresso}</p>}
       {local && leitura.resumo && <p role="status" className="text-success">{leitura.resumo}</p>}
+      {local && leitura.aviso && <p role="status" className="leading-5 text-warning">{leitura.aviso}</p>}
       {local && leitura.erros.map((erro, i) => <p key={i} role="alert" className="break-words text-destructive">{erro}</p>)}
       {arquivo && <p className="break-all text-muted-foreground">{arquivo}</p>}
     </div>

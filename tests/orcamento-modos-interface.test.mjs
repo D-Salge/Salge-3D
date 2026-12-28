@@ -204,6 +204,52 @@ async function arquivo3mf(nome, tempos, cor = '#FFFFFF', imagens = {}) {
   return new File([await zip.generateAsync({ type: 'uint8array' })], nome + '.gcode.3mf')
 }
 
+async function projetoSemFatiar(nome, png) {
+  const zip = new JSZip()
+    .file('3D/3dmodel.model', '<model/>')
+    .file('Metadata/slice_info.config', '<config><header/></config>')
+  if (png) zip.file('Metadata/plate_1.png', png)
+  return new File([await zip.generateAsync({ type: 'uint8array' })], nome + '.3mf')
+}
+
+test('oito projetos sem fatiamento entram no kit e aceitam os dados da mesa sem duplicar linhas', async () => {
+  const ui = montar({ ...pedido([]), modo_calculo: 'Tradicional' })
+  ui.campoRotulado('Vender como kit').props.onChange({ target: { checked: true } })
+  ui.render()
+  await ui.clicar('Por peça')
+  const projetos = await Promise.all(Array.from({ length: 8 }, (_, i) => projetoSemFatiar('Charm_' + (i + 1))))
+  await ui.importar('Importar vários 3MF', projetos)
+  assert.match(ui.texto(), /Arquivos importados: 8 de 8/)
+  assert.match(ui.texto(), /Sem dados completos de impressão: 8/)
+  assert.doesNotMatch(ui.texto(), /Fatie novamente/)
+  for (let i = 1; i <= 8; i++) {
+    assert.equal(ui.campoRotulado('Modelo ' + i).props.value, 'Charm ' + i)
+    assert.equal(ui.campo('Minutos do modelo ' + i).props.value, '')
+    assert.equal(ui.campo('Gramas 1 do modelo ' + i).props.value, '')
+    ui.preencher('Preço do modelo ' + i, 5)
+  }
+  await ui.enviar()
+  assert.equal(ui.gravacoes.length, 0)
+  await ui.importar('Importar vários 3MF', [await arquivo3mf('Charm_2', [420]), projetos[0]])
+  assert.equal(ui.campo('Minutos do modelo 2').props.value, 7)
+  await ui.importar('Importar 3MF do modelo 2', [projetos[1]])
+  assert.equal(ui.campo('Gramas 1 do modelo 2').props.value, 1.25)
+  assert.equal(ui.campo('Preço do modelo 2').props.value, 5)
+  await ui.clicar('Todos juntos')
+  assert.doesNotMatch(ui.texto(), /Sem dados completos de impressão/)
+  await ui.importar('Importar 3MF da mesa', [await arquivo3mf('Mesa', [1800])])
+  await ui.importar('Importar vários 3MF', projetos)
+  assert.match(ui.texto(), /8 peças por kit/)
+  assert.equal(ui.campo('Minutos do pedido').props.value, 30)
+  await ui.importar('Importar 3MF da mesa', [projetos[0]])
+  assert.match(ui.texto(), /exporte o 3MF fatiado da mesa/)
+  await ui.enviar()
+  assert.equal(ui.gravacoes[0].composicao_kit.length, 8)
+  assert.equal(ui.gravacoes[0].preco_unitario, 40)
+  assert.equal(ui.gravacoes[0].tempo_impressao_horas, 0.5)
+  assert.equal(ui.gravacoes[0].materials[0].peso_gasto_gramas, 1.25)
+})
+
 test('miniaturas do kit acompanham o modelo, com prévia da placa, capa e importação só de imagem', async t => {
   const cores = ['#ff0000', '#0000ff']
   const exemplos = await Promise.all(cores.map(async background => {
@@ -239,9 +285,14 @@ test('miniaturas do kit acompanham o modelo, com prévia da placa, capa e import
     }),
     await arquivo3mf('Lua', [900], '#FFFFFF', { 'plate_1.png': 'inválida', 'thumbnail.png': azul.png }),
     await arquivo3mf('Sol', [1200], '#FFFFFF', { 'thumbnail.png': 'inválida' }),
+    await projetoSemFatiar('Estrela', azul.png),
   ])
   assert.ok(ui.botao('Ampliar imagem de Flor'))
   assert.ok(ui.botao('Ampliar imagem de Lua'))
+  assert.ok(ui.botao('Ampliar imagem de Estrela'))
+  await ui.importar('Importar vários 3MF', [await arquivo3mf('Estrela', [900])])
+  assert.ok(ui.botao('Ampliar imagem de Estrela'))
+  assert.equal(ui.campo('Minutos do modelo 4').props.value, 15)
   assert.ok(ui.campo('Importar apenas imagem do modelo 3'))
   await ui.clicar('Remover modelo 2')
   await ui.importar('Importar apenas imagem do modelo 2', [
@@ -251,7 +302,7 @@ test('miniaturas do kit acompanham o modelo, com prévia da placa, capa e import
   assert.equal(ui.campo('Minutos do modelo 2').props.value, 20)
   await ui.clicar('Preço fechado')
   await ui.enviar()
-  assert.deepEqual(Array.from(ui.gravacoes[0].composicao_kit, item => item.miniatura), [vermelha.url, azul.url])
+  assert.deepEqual(Array.from(ui.gravacoes[0].composicao_kit, item => item.miniatura), [vermelha.url, azul.url, azul.url])
 })
 
 test('lê oito 3MF, permite trocar um arquivo e preserva preços e quantidades mesmo com falha', async () => {
