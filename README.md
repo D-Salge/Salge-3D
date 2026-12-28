@@ -59,7 +59,10 @@ Para oito charms diferentes, use oito linhas de uma peça cada. Em **Tempo e fil
 
 Só a opção selecionada entra no cálculo e é salva. A ordem interna mostra os dados de produção. O portal e o PDF da cliente mostram apenas os dados comerciais. A lista de modelos não reserva produtos individuais do estoque.
 
-**Importação de 3MF no orçamento.** No Bambu Studio, fatie e exporte o arquivo fatiado com tempo e consumo em gramas. Em **Por peça → Importar vários 3MF**, selecione até 30 arquivos, um por modelo com uma unidade. O leitor preenche linhas sem dados técnicos com o mesmo nome ou cria novas linhas. Para trocar apenas o tempo e os materiais de um modelo, use o botão de importação na própria linha. Em **Todos juntos → Importar 3MF da mesa**, selecione o arquivo do pedido inteiro.
+**Importação de 3MF no orçamento.** Em **Importar vários 3MF**, selecione até 30 arquivos, um por modelo. Mesmo sem fatiar, você pode importar os nomes e as miniaturas disponíveis. As cores configuradas no projeto não indicam o consumo em gramas.
+
+- **Por peça** — para preencher o tempo e o consumo automaticamente, fatie uma unidade por arquivo no Bambu Studio e exporte o 3MF fatiado. Importe os arquivos com os mesmos nomes para completar as linhas sem dados de impressão. Se mudou o nome ou já preencheu a linha, use o botão de importação do próprio modelo. Também é possível preencher os campos à mão.
+- **Todos juntos** — importe os arquivos individuais para montar a lista de modelos. Em **Materiais e produção**, digite os totais ou use **Importar 3MF da mesa** com o arquivo fatiado do pedido inteiro.
 
 O leitor aceita 3MF fatiado de até 96 MB e G-code. Soma todas as placas de cada arquivo e arredonda a duração para o minuto mais próximo, com mínimo de um minuto. Confira os filamentos sugeridos e selecione os que ficaram em aberto.
 
