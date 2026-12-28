@@ -8,6 +8,7 @@
  */
 
 import db from '@/lib/db'
+import { lerKitInterno, substituirMiniaturasKit, validarMiniaturasKit, type ItemKitInterno } from '@/lib/miniaturas-kit.mjs'
 import { vendasFinalizadasMes } from '@/lib/fechamento-mensal.mjs'
 import { exigirPerfil, exigirSessao } from '@/lib/session'
 import { finalizarPedidoNoBanco, mensagemErroFechamento } from '@/lib/fechamento-pedido.mjs'
@@ -20,6 +21,7 @@ import {
   arredondarMoeda,
   calcularPrecoPlanilha,
   calcularValorVenda,
+  calcularKit,
   normalizarChaveTexto,
   TIPOS_PEDIDO,
 } from '@/lib/orcamento.mjs'
@@ -30,6 +32,7 @@ import {
   MODO_CALCULO_PLATES,
   MODO_CALCULO_TRADICIONAL,
   obterPlatesPedidoNoBanco,
+  agruparImpressaoPorPeca,
   substituirPlatesPedidoNoBanco,
   validarEDimensionarPlatesAutomaticamente,
   validarEAgruparPlates,
@@ -193,6 +196,8 @@ export interface PedidoResumo {
 }
 
 export interface PedidoParaDuplicar {
+  impressao_por_peca: number
+  composicao_kit: ItemKitInterno[] | null
   origem_id: number
   origem_numero: string | null
   cliente_id: number
@@ -474,7 +479,7 @@ export async function getPedidoParaDuplicar(pedidoId: number): Promise<PedidoPar
   }
   const pedido = db.prepare(`
     SELECT id AS origem_id, numero_orcamento AS origem_numero, cliente_id,
-      orcamento_status, nome_da_peca, modo_calculo, plates_dimensionamento,
+      orcamento_status, nome_da_peca, composicao_kit, impressao_por_peca, modo_calculo, plates_dimensionamento,
       atendimento_tipo, produto_versao_id,
       quantidade, tempo_impressao_horas, custo_embalagem, desconto,
       frete_cobrado, frete_pago, parcelas, condicao_pagamento,
@@ -486,7 +491,7 @@ export async function getPedidoParaDuplicar(pedidoId: number): Promise<PedidoPar
         (valor_total_cobrado + desconto - frete_cobrado) / MAX(quantidade, 1)
       ) AS preco_unitario_original
     FROM pedidos WHERE id = ? AND tenant_id = ?
-  `).get(pedidoId, sessao.tenantId) as Omit<PedidoParaDuplicar, 'materiais' | 'insumos' | 'plates'> | undefined
+  `).get(pedidoId, sessao.tenantId) as (Omit<PedidoParaDuplicar, 'materiais' | 'insumos' | 'plates' | 'composicao_kit'> & { composicao_kit: string | null }) | undefined
   if (!pedido) return null
 
   const materiais = db.prepare(`
@@ -505,7 +510,7 @@ export async function getPedidoParaDuplicar(pedidoId: number): Promise<PedidoPar
   `).all(pedidoId, sessao.tenantId) as InsumoInput[]
 
   const plates = obterPlatesPedidoNoBanco(db, sessao, pedidoId) as PlateInput[]
-  return { ...pedido, materiais, insumos, plates }
+  return { ...pedido, composicao_kit: lerKitInterno(db, sessao.tenantId, pedidoId, pedido.composicao_kit), materiais, insumos, plates }
 }
 
 export async function getReferenciasPrecos(limite = 500): Promise<ReferenciaPreco[]> {
@@ -578,6 +583,8 @@ export interface PlateInput {
 }
 
 export interface CriarPedidoInput {
+  impressao_por_peca?: boolean
+  composicao_kit?: ItemKitInterno[] | null
   nome_da_peca: string
   cliente_id: number
   tempo_impressao_horas: number
@@ -610,6 +617,39 @@ export interface CriarPedidoInput {
   produto_versao_estoque_id?: number
 }
 
+function calcularProducaoOrcamento(data: CriarPedidoInput): {
+  tempoImpressaoValidado: number
+  materiaisInformados: MaterialInput[]
+  platesValidadas: ReturnType<typeof validarEAgruparPlates>['plates']
+} | { erro: string } {
+  const { quantidade = 1, plates = [], impressao_por_peca: individual = false } = data
+  const automatico = data.plates_dimensionamento === DIMENSIONAMENTO_PLATES_AUTOMATICO
+  if (individual && (individual !== true || data.atendimento_tipo === 'Estoque' ||
+      data.modo_calculo !== MODO_CALCULO_PLATES || automatico)) {
+    return { erro: 'Modo de impressão por peça inválido.' }
+  }
+  if (data.modo_calculo !== MODO_CALCULO_PLATES) {
+    return { tempoImpressaoValidado: data.tempo_impressao_horas, materiaisInformados: data.materials, platesValidadas: [] }
+  }
+  if (!individual && !automatico && data.plates_quantidade_revisada !== quantidade) {
+    return { erro: 'Revise as plates para a quantidade comercial informada.' }
+  }
+  try {
+    const producao = individual
+      ? agruparImpressaoPorPeca(data.composicao_kit, quantidade, plates)
+      : automatico ? validarEDimensionarPlatesAutomaticamente(plates, quantidade) : validarEAgruparPlates(plates)
+    return {
+      tempoImpressaoValidado: producao.tempoTotalHoras,
+      materiaisInformados: producao.materiais,
+      platesValidadas: producao.plates,
+    }
+  } catch {
+    return { erro: individual
+      ? 'Revise o tempo e os filamentos de cada peça do kit.'
+      : 'Revise as referências, capacidades, tempos e filamentos das plates.' }
+  }
+}
+
 // --- Mutation: criar pedido ---
 
 export async function criarPedido(data: CriarPedidoInput): Promise<ActionResult> {
@@ -620,10 +660,8 @@ export async function criarPedido(data: CriarPedidoInput): Promise<ActionResult>
     const {
       nome_da_peca,
       cliente_id,
-      tempo_impressao_horas,
       quantidade = 1,
       tipo_pedido,
-      materials,
       insumos,
       custo_embalagem,
       desconto,
@@ -644,36 +682,23 @@ export async function criarPedido(data: CriarPedidoInput): Promise<ActionResult>
       impressora_id = null,
       modo_calculo = MODO_CALCULO_TRADICIONAL,
       plates_dimensionamento = DIMENSIONAMENTO_PLATES_MANUAL,
-      plates = [],
-      plates_quantidade_revisada,
       atendimento_tipo = 'Encomenda',
       produto_versao_estoque_id,
     } = data
 
+    const kit = calcularKit(data.composicao_kit)
+    if (kit.erro) return { success: false, message: kit.erro }
+    const miniaturas = await validarMiniaturasKit(data.composicao_kit)
+    if (!miniaturas) return { success: false, message: 'Miniatura inválida. Remova ou importe novamente a imagem do modelo.' }
     if (![MODO_CALCULO_TRADICIONAL, MODO_CALCULO_PLATES].includes(modo_calculo)) {
       return { success: false, message: 'Modo de cálculo inválido.' }
     }
     if (![DIMENSIONAMENTO_PLATES_MANUAL, DIMENSIONAMENTO_PLATES_AUTOMATICO].includes(plates_dimensionamento)) {
       return { success: false, message: 'Dimensionamento de plates inválido.' }
     }
-    let tempoImpressaoValidado = tempo_impressao_horas
-    let materiaisInformados = materials
-    let platesValidadas: ReturnType<typeof validarEAgruparPlates>['plates'] = []
-    if (modo_calculo === MODO_CALCULO_PLATES) {
-      if (plates_dimensionamento === DIMENSIONAMENTO_PLATES_MANUAL && plates_quantidade_revisada !== quantidade) {
-        return { success: false, message: 'Revise as plates para a quantidade comercial informada.' }
-      }
-      try {
-        const agregacao = plates_dimensionamento === DIMENSIONAMENTO_PLATES_AUTOMATICO
-          ? validarEDimensionarPlatesAutomaticamente(plates, quantidade)
-          : validarEAgruparPlates(plates)
-        tempoImpressaoValidado = agregacao.tempoTotalHoras
-        materiaisInformados = agregacao.materiais
-        platesValidadas = agregacao.plates
-      } catch {
-        return { success: false, message: 'Revise as referências, capacidades, tempos e filamentos das plates.' }
-      }
-    }
+    const producao = calcularProducaoOrcamento(data)
+    if ('erro' in producao) return { success: false, message: producao.erro }
+    let { tempoImpressaoValidado, materiaisInformados, platesValidadas } = producao
 
     if (!['Encomenda', 'Estoque'].includes(atendimento_tipo)) {
       return { success: false, message: 'Tipo de atendimento inválido.' }
@@ -887,7 +912,7 @@ export async function criarPedido(data: CriarPedidoInput): Promise<ActionResult>
     const freteCobrado = arredondarMoeda(frete_cobrado)
     const fretePago = arredondarMoeda(frete_pago)
     const precoHistorico = buscarPrecoHistorico(tenantId, cliente_id, nome_da_peca)
-    const precoUnitarioAplicado = preco_unitario ?? aplicarPisoHistorico(
+    const precoUnitarioAplicado = kit.preco ?? preco_unitario ?? aplicarPisoHistorico(
       calculo.precoUnitarioArredondado,
       precoHistorico,
     )
@@ -968,12 +993,14 @@ export async function criarPedido(data: CriarPedidoInput): Promise<ActionResult>
         )
 
       const pedidoId = pedidoResult.lastInsertRowid as number
+      substituirMiniaturasKit(db, tenantId, pedidoId, miniaturas)
 
       db.prepare(`
         UPDATE pedidos
-        SET numero_orcamento = 'ORC-' || strftime('%Y', data_pedido) || '-' || printf('%06d', id)
+        SET numero_orcamento = 'ORC-' || strftime('%Y', data_pedido) || '-' || printf('%06d', id),
+            composicao_kit = ?, impressao_por_peca = ?
         WHERE id = ? AND tenant_id = ?
-      `).run(pedidoId, tenantId)
+      `).run(kit.composicao, data.impressao_por_peca ? 1 : 0, pedidoId, tenantId)
 
       db.prepare(`
         INSERT INTO historico_pedidos (tenant_id, pedido_id, usuario_id, evento, descricao)
@@ -1051,38 +1078,27 @@ export async function atualizarOrcamento(pedidoId: number, data: CriarPedidoInpu
     }
 
     const {
-      nome_da_peca, cliente_id, tempo_impressao_horas, quantidade = 1, tipo_pedido,
-      materials, insumos, custo_embalagem, desconto, frete_cobrado, frete_pago,
+      nome_da_peca, cliente_id, quantidade = 1, tipo_pedido,
+      insumos, custo_embalagem, desconto, frete_cobrado, frete_pago,
       data_entrega, validade_orcamento, vencimento_em, parcelas = 1, sinal_percentual = 0, condicao_pagamento,
       preco_unitario, materiais_avulsos_por_unidade, horas_trabalho_ativo,
       setup_projeto, margem_perdas, impressora_id = null,
       modo_calculo = MODO_CALCULO_TRADICIONAL,
       plates_dimensionamento = DIMENSIONAMENTO_PLATES_MANUAL,
-      plates = [], plates_quantidade_revisada,
       atendimento_tipo = 'Encomenda', produto_versao_estoque_id,
     } = data
 
+    const kit = calcularKit(data.composicao_kit)
+    if (kit.erro) return { success: false, message: kit.erro }
+    const miniaturas = await validarMiniaturasKit(data.composicao_kit)
+    if (!miniaturas) return { success: false, message: 'Miniatura inválida. Remova ou importe novamente a imagem do modelo.' }
     if (![MODO_CALCULO_TRADICIONAL, MODO_CALCULO_PLATES].includes(modo_calculo))
       return { success: false, message: 'Modo de cálculo inválido.' }
     if (![DIMENSIONAMENTO_PLATES_MANUAL, DIMENSIONAMENTO_PLATES_AUTOMATICO].includes(plates_dimensionamento))
       return { success: false, message: 'Dimensionamento de plates inválido.' }
-    let tempoImpressaoValidado = tempo_impressao_horas
-    let materiaisInformados = materials
-    let platesValidadas: ReturnType<typeof validarEAgruparPlates>['plates'] = []
-    if (modo_calculo === MODO_CALCULO_PLATES) {
-      if (plates_dimensionamento === DIMENSIONAMENTO_PLATES_MANUAL && plates_quantidade_revisada !== quantidade)
-        return { success: false, message: 'Revise as plates para a quantidade comercial informada.' }
-      try {
-        const agregacao = plates_dimensionamento === DIMENSIONAMENTO_PLATES_AUTOMATICO
-          ? validarEDimensionarPlatesAutomaticamente(plates, quantidade)
-          : validarEAgruparPlates(plates)
-        tempoImpressaoValidado = agregacao.tempoTotalHoras
-        materiaisInformados = agregacao.materiais
-        platesValidadas = agregacao.plates
-      } catch {
-        return { success: false, message: 'Revise as referências, capacidades, tempos e filamentos das plates.' }
-      }
-    }
+    const producao = calcularProducaoOrcamento(data)
+    if ('erro' in producao) return { success: false, message: producao.erro }
+    let { tempoImpressaoValidado, materiaisInformados, platesValidadas } = producao
 
     if (!['Encomenda', 'Estoque'].includes(atendimento_tipo))
       return { success: false, message: 'Tipo de atendimento inválido.' }
@@ -1209,7 +1225,7 @@ export async function atualizarOrcamento(pedidoId: number, data: CriarPedidoInpu
       fatorB2BPiloto: configuracao.fator_b2b_piloto, fatorB2BRecorrente: configuracao.fator_b2b_recorrente,
       pedidoMinimoB2B: configuracao.pedido_minimo_b2b,
     })
-    const precoUnitarioAplicado = preco_unitario ?? aplicarPisoHistorico(
+    const precoUnitarioAplicado = kit.preco ?? preco_unitario ?? aplicarPisoHistorico(
       calculo.precoUnitarioArredondado, buscarPrecoHistorico(tenantId, cliente_id, nome_da_peca),
     )
     let valorTotal: number
@@ -1252,7 +1268,7 @@ export async function atualizarOrcamento(pedidoId: number, data: CriarPedidoInpu
         quantidade = ?, preco_unitario = ?, tipo_venda = ?, taxas_comissoes = ?, impressora_id = ?,
         materiais_avulsos_por_unidade = ?, horas_trabalho_ativo = ?, setup_projeto = ?, margem_perdas = ?, modo_calculo = ?,
         plates_dimensionamento = ?, atendimento_tipo = ?, custo_produto_acabado_estimado = ?,
-        custo_produto_acabado_real = 0
+        custo_produto_acabado_real = 0, composicao_kit = ?, impressao_por_peca = ?
         WHERE id = ? AND tenant_id = ?`).run(
           cliente_id, produtoCatalogo?.produtoId ?? null, produtoCatalogo?.produtoVersaoId ?? null,
           nome_da_peca.trim(), atendimentoEstoque ? 0.000001 : tempoImpressaoValidado, calculo.filamentoSemPerdas,
@@ -1263,9 +1279,11 @@ export async function atualizarOrcamento(pedidoId: number, data: CriarPedidoInpu
           precoUnitarioAplicado, tipo_pedido, taxasComissoes, impressora_id,
           materiais_avulsos_por_unidade, horas_trabalho_ativo, setup_projeto, margem_perdas, modo_calculo,
           plates_dimensionamento, atendimento_tipo, produtoEstoque?.custoTotal ?? 0,
+          kit.composicao, data.impressao_por_peca ? 1 : 0,
           pedidoId, tenantId,
         )
 
+      substituirMiniaturasKit(db, tenantId, pedidoId, miniaturas)
       db.prepare('DELETE FROM pedido_filamentos WHERE pedido_id = ?').run(pedidoId)
       const inserirMaterial = db.prepare(`INSERT INTO pedido_filamentos
         (pedido_id, filamento_id, peso_gasto_gramas, custo_calculado) VALUES (?, ?, ?, ?)`)

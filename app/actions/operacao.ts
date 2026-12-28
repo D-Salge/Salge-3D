@@ -1,6 +1,7 @@
 'use server'
 
 import db from '@/lib/db'
+import { lerKitInterno, type ItemKitInterno } from '@/lib/miniaturas-kit.mjs'
 import { exigirPerfil, exigirSessao } from '@/lib/session'
 import { finalizarPedidoNoBanco, salvarOperacaoNoBanco, mensagemErroFechamento } from '@/lib/fechamento-pedido.mjs'
 import { registrarAuditoria } from '@/lib/auditoria'
@@ -143,6 +144,8 @@ export interface ParcelaPedido {
 }
 
 export interface PedidoDetalhes {
+  impressao_por_peca: number
+  composicao_kit: ItemKitInterno[] | null
   foto_capa_id?: number | null
   capa_id?: number | null
   id: number
@@ -670,7 +673,8 @@ export async function getPedidoDetalhes(pedidoId: number): Promise<PedidoDetalhe
     JOIN clientes c ON c.id = p.cliente_id
     LEFT JOIN impressoras imp ON imp.id = p.impressora_id
     WHERE p.id = ? AND p.tenant_id = ?
-  `).get(pedidoId, sessao.tenantId) as (Omit<PedidoDetalhes, 'materiais' | 'plates' | 'insumos' | 'historico' | 'anexos' | 'arquivos_producao' | 'checklist' | 'perfil_tecnico' | 'desvios' | 'parcelas_receber' | 'entregas' | 'cobranca_mercado_pago' | 'link_pagamento' | 'lucro_liquido' | 'margem_percentual'> & {
+  `).get(pedidoId, sessao.tenantId) as (Omit<PedidoDetalhes, 'composicao_kit' | 'materiais' | 'plates' | 'insumos' | 'historico' | 'anexos' | 'arquivos_producao' | 'checklist' | 'perfil_tecnico' | 'desvios' | 'parcelas_receber' | 'entregas' | 'cobranca_mercado_pago' | 'link_pagamento' | 'lucro_liquido' | 'margem_percentual'> & {
+    composicao_kit: string | null
     custo_real: number
   }) | undefined
   if (!pedido) return null
@@ -797,6 +801,7 @@ export async function getPedidoDetalhes(pedidoId: number): Promise<PedidoDetalhe
   }) as PedidoDetalhes['desvios']
   return {
     ...pedido,
+    composicao_kit: lerKitInterno(db, sessao.tenantId, pedidoId, pedido.composicao_kit),
     lucro_liquido: lucroLiquido,
     margem_percentual: margemPercentual,
     materiais,

@@ -11,11 +11,13 @@ export interface OrcamentoPortal {
   token: string
   numero_orcamento: string
   nome_da_peca: string
+  composicao_kit: import('@/lib/orcamento.mjs').ItemKit[] | null
   descricao: string | null
   cliente_nome: string
   quantidade: number
   preco_unitario: number
   valor_total_cobrado: number
+  desconto: number
   frete_cobrado: number
   data_entrega: string | null
   validade_orcamento: string | null
@@ -88,9 +90,9 @@ export async function getOrcamentoPortal(token: string): Promise<OrcamentoPortal
   if (!/^[a-f0-9]{48}$/.test(token)) return null
   const pedido = db.prepare(`
     SELECT pl.token, pl.tenant_id, pl.expira_em, pl.resposta, pl.respondido_em,
-      p.id, p.numero_orcamento, p.nome_da_peca, p.descricao, c.nome AS cliente_nome,
+      p.id, p.numero_orcamento, p.nome_da_peca, p.composicao_kit, p.descricao, c.nome AS cliente_nome,
       p.quantidade, COALESCE(p.preco_unitario, p.valor_total_cobrado / MAX(p.quantidade, 1)) AS preco_unitario,
-      p.valor_total_cobrado, p.frete_cobrado, p.data_entrega, p.validade_orcamento, p.orcamento_status,
+      p.valor_total_cobrado, p.desconto, p.frete_cobrado, p.data_entrega, p.validade_orcamento, p.orcamento_status,
       p.sinal_percentual,
       COALESCE((SELECT SUM(r.valor) FROM recebimentos r
         WHERE r.tenant_id = p.tenant_id AND r.pedido_id = p.id AND r.estornado_em IS NULL), 0) AS total_recebido,
@@ -106,7 +108,7 @@ export async function getOrcamentoPortal(token: string): Promise<OrcamentoPortal
     JOIN pedidos p ON p.id = pl.pedido_id AND p.tenant_id = pl.tenant_id
     JOIN clientes c ON c.id = p.cliente_id AND c.tenant_id = p.tenant_id
     WHERE pl.token = ? AND pl.revogado_em IS NULL AND datetime(pl.expira_em) > datetime('now')
-  `).get(token) as (Omit<OrcamentoPortal, 'entregas' | 'expedicao'> & { id: number; tenant_id: number }) | undefined
+  `).get(token) as (Omit<OrcamentoPortal, 'composicao_kit' | 'entregas' | 'expedicao'> & { id: number; tenant_id: number; composicao_kit: string | null }) | undefined
   if (!pedido) return null
   db.prepare(`
     UPDATE portal_links
@@ -127,11 +129,13 @@ export async function getOrcamentoPortal(token: string): Promise<OrcamentoPortal
     token: pedido.token,
     numero_orcamento: pedido.numero_orcamento,
     nome_da_peca: pedido.nome_da_peca,
+    composicao_kit: pedido.composicao_kit ? JSON.parse(pedido.composicao_kit) : null,
     descricao: pedido.descricao,
     cliente_nome: pedido.cliente_nome,
     quantidade: pedido.quantidade,
     preco_unitario: pedido.preco_unitario,
     valor_total_cobrado: pedido.valor_total_cobrado,
+    desconto: pedido.desconto,
     frete_cobrado: pedido.frete_cobrado,
     data_entrega: pedido.data_entrega,
     validade_orcamento: pedido.validade_orcamento,
