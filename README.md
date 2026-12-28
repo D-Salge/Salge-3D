@@ -47,6 +47,24 @@ Em **Visão Geral**, abra **Primeiros passos**. Depois de concluir as etapas, os
 
 Para usar **Preencher com IA**, o servidor do ERP precisa do Ollama em `127.0.0.1:11434` com o modelo local `qwen2.5:7b`. A variável de ambiente `SALGE_OLLAMA_MODEL` permite escolher outro modelo local com saída JSON estruturada. Só o texto digitado é enviado ao Ollama. O preenchimento manual funciona sem o serviço.
 
+## Vários modelos no mesmo pedido
+
+Em **Novo orçamento**, marque **Vender como kit** e deixe **Quantidade de kits** em 1 para uma única encomenda. Em **Preço por peça**, digite o primeiro modelo e use **Adicionar peça** para os demais. Também é possível colar uma lista de nomes no primeiro campo, um por linha. Informe a quantidade e o preço unitário de cada modelo. O ERP soma os subtotais e aplica desconto e frete uma vez ao pedido. Para combinar um único valor sem mostrar preços individuais, selecione **Preço fechado**.
+
+Para oito charms diferentes, use oito linhas de uma peça cada. Em **Tempo e filamentos**, escolha como vai imprimir a encomenda.
+
+- **Por peça** — informe horas, minutos e gramas de uma unidade de cada modelo. Use **Outra cor** para incluir mais filamentos. O ERP multiplica pela quantidade do modelo e pelo número de kits. A estimativa por peça divide custos comuns, frete e desconto igualmente entre as peças. O lucro individual aparece quando há preço por peça.
+- **Todos juntos** — em **Impressão conjunta**, informe o tempo da mesa e os gramas totais de cada filamento para o pedido inteiro. Se mudar o número de kits, confira os novos totais no fatiador.
+- **Cálculo por plates** — detalhe várias placas do fatiador com suas respectivas repetições ou capacidades.
+
+Só a opção selecionada entra no cálculo e é salva. A ordem interna mostra os dados de produção. O portal e o PDF da cliente mostram apenas os dados comerciais. A lista de modelos não reserva produtos individuais do estoque.
+
+**Importação de 3MF no orçamento.** No Bambu Studio, fatie e exporte o arquivo fatiado com tempo e consumo em gramas. Em **Por peça → Importar vários 3MF**, selecione até 30 arquivos, um por modelo com uma unidade. O leitor preenche linhas sem dados técnicos com o mesmo nome ou cria novas linhas. Para trocar apenas o tempo e os materiais de um modelo, use o botão de importação na própria linha. Em **Todos juntos → Importar 3MF da mesa**, selecione o arquivo do pedido inteiro.
+
+O leitor aceita 3MF fatiado de até 96 MB e G-code. Soma todas as placas de cada arquivo e arredonda a duração para o minuto mais próximo, com mínimo de um minuto. Confira os filamentos sugeridos e selecione os que ficaram em aberto.
+
+**Miniaturas dos modelos.** Ao importar um 3MF por peça, o ERP usa a prévia da primeira placa ou a capa disponível. Clique na imagem para ampliar. O ícone de imagem ao lado do nome permite extrair só a miniatura de um 3MF, inclusive sem fatiamento, sem alterar os demais dados. Em uma mesa com vários modelos, use esse ícone com o arquivo individual de cada um. O navegador lê o arquivo localmente. A miniatura fica salva apenas no pedido interno, separada dos dados comerciais.
+
 ## Instalação
 
 ```bash

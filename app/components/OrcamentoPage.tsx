@@ -1,6 +1,8 @@
 'use client'
 
 import { useMemo, useState, useTransition } from 'react'
+import { ImagePlus, X } from 'lucide-react'
+import { MiniaturaKit } from './MiniaturaKit'
 import { Plus, Trash2, CheckCircle2, ChevronRight, Copy, Zap, Box, Boxes, Layers3, ReceiptText, Truck, Calculator, Printer as PrinterOption } from 'lucide-react'
 import { atualizarOrcamento, criarPedido, type PedidoParaDuplicar, type PlateInput, type ReferenciaPreco } from '@/app/actions/pedidos'
 import { useRouter } from 'next/navigation'
@@ -13,12 +15,15 @@ import {
   arredondarMoeda,
   calcularPrecoPlanilha,
   calcularValorVenda,
+  calcularKit,
   normalizarChaveTexto,
   TIPOS_PEDIDO,
 } from '@/lib/orcamento.mjs'
 import { calcularValorSinal } from '@/lib/sinal.mjs'
 import { gerarIdentificadorOperacao } from '@/lib/identificador-operacao'
+import { CorDoArquivo, fichaInicial, ImpressaoPecaKit, SeletorFatiado, TempoImpressao, type FichaPeca, type LeituraKit } from './ImpressaoPecaKit'
 import {
+  agruparImpressaoPorPeca,
   DIMENSIONAMENTO_PLATES_AUTOMATICO,
   DIMENSIONAMENTO_PLATES_MANUAL,
   MODO_CALCULO_PLATES,
@@ -35,6 +40,13 @@ import {
   resolverRetornoModoTradicional,
   resolverTrocaParaDimensionamentoManual,
 } from '@/lib/orcamento-formulario.mjs'
+
+type LinhaKit = { id: string; nome: string; quantidade: number | ''; preco: number | ''; ficha: FichaPeca; miniatura?: string | null }
+
+function novaLinhaKit(nome = ''): LinhaKit {
+  const id = gerarIdentificadorOperacao('peca')
+  return { id, nome, quantidade: 1, preco: '', ficha: fichaInicial(id) }
+}
 
 type PlateFormulario = {
   id: string
@@ -151,6 +163,26 @@ export function OrcamentoPage({
   
   // Basic info
   const [nomeDaPeca, setNomeDaPeca] = useState(pedidoInicial?.nome_da_peca ?? '')
+  const [vendaKit, setVendaKit] = useState(Boolean(pedidoInicial?.composicao_kit))
+  const iniciouPorPeca = Boolean(pedidoInicial?.impressao_por_peca)
+  const [impressaoIndividual, setImpressaoIndividual] = useState(iniciouPorPeca || !pedidoInicial)
+  const [porPeca, setPorPeca] = useState(pedidoInicial?.composicao_kit?.[0]?.preco_unitario !== null)
+  const [linhasKit, setLinhasKit] = useState<LinhaKit[]>(() =>
+    pedidoInicial?.composicao_kit?.map((item, indice) => ({
+      id: `kit-${indice}`, nome: item.nome, quantidade: item.quantidade, preco: item.preco_unitario ?? '',
+      miniatura: item.miniatura,
+      ficha: fichaInicial(`kit-${indice}`, iniciouPorPeca ? pedidoInicial?.plates[indice] : undefined),
+    })) ?? [{ id: 'kit-0', nome: '', quantidade: 1, preco: '', ficha: fichaInicial('kit-0') }],
+  )
+  const precoPorPeca = vendaKit && porPeca
+  const composicaoKit = useMemo(() => vendaKit ? linhasKit.map(linha => ({
+    nome: linha.nome, quantidade: Number(linha.quantidade), preco_unitario: porPeca ? Number(linha.preco) : null,
+    miniatura: linha.miniatura,
+  })) : null, [vendaKit, linhasKit, porPeca])
+  const kit = calcularKit(composicaoKit)
+  function alterarLinhaKit(id: string, valores: Partial<LinhaKit>) {
+    setLinhasKit(atuais => atuais.map(item => item.id === id ? { ...item, ...valores } : item))
+  }
   const [atendimentoTipo, setAtendimentoTipo] = useState<'Encomenda' | 'Estoque'>(pedidoInicial?.atendimento_tipo ?? 'Encomenda')
   const [produtoVersaoEstoqueId, setProdutoVersaoEstoqueId] = useState<number | null>(pedidoInicial?.atendimento_tipo === 'Estoque' ? pedidoInicial.produto_versao_id : null)
   const [clienteId, setClienteId] = useState(
@@ -160,7 +192,10 @@ export function OrcamentoPage({
   )
   const [tempoHoras, setTempoHoras] = useState<number | ''>(pedidoInicial?.tempo_impressao_horas ?? '')
   const [quantidade, setQuantidade] = useState(Math.max(1, Math.round(pedidoInicial?.quantidade ?? 1)))
-  const [modoCalculo, setModoCalculo] = useState<'Tradicional' | 'Plates'>(pedidoInicial?.modo_calculo ?? MODO_CALCULO_TRADICIONAL)
+  const [modoCalculo, setModoCalculo] = useState<'Tradicional' | 'Plates'>(iniciouPorPeca ? MODO_CALCULO_TRADICIONAL : pedidoInicial?.modo_calculo ?? MODO_CALCULO_TRADICIONAL)
+  const kitEncomenda = vendaKit && atendimentoTipo === 'Encomenda'
+  const porModelo = kitEncomenda && modoCalculo === MODO_CALCULO_TRADICIONAL && impressaoIndividual
+  const juntos = kitEncomenda && modoCalculo === MODO_CALCULO_TRADICIONAL && !impressaoIndividual
   const [dimensionamentoPlates, setDimensionamentoPlates] = useState<'Manual' | 'Automatico'>(pedidoInicial?.plates_dimensionamento ?? DIMENSIONAMENTO_PLATES_MANUAL)
   const [quantidadePlatesRevisada, setQuantidadePlatesRevisada] = useState<number | null>(Math.max(1, Math.round(pedidoInicial?.quantidade ?? 1)))
   const [assinaturaUltimaConversao, setAssinaturaUltimaConversao] = useState<string | null>(null)
@@ -174,11 +209,11 @@ export function OrcamentoPage({
   )
   
   // Arrays
-  const [materiais, setMateriais] = useState<{ id: string; filamentoId: string; pesoGasto: number | '' }[]>(
+  const [materiais, setMateriais] = useState<{ id: string; filamentoId: string; pesoGasto: number | ''; origem?: string; hex?: string }[]>(
     pedidoInicial?.materiais.map((item, index) => ({ id: `duplicado-filamento-${index}`, filamentoId: String(item.filamento_id), pesoGasto: item.peso_gasto_gramas })) ?? [],
   )
   const [plates, setPlates] = useState<PlateFormulario[]>(
-    pedidoInicial?.plates.map((plate, index) => ({
+    iniciouPorPeca ? [] : pedidoInicial?.plates.map((plate, index) => ({
       id: `plate-inicial-${index}`,
       nome: plate.nome,
       quantidadePecas: plate.quantidade_pecas,
@@ -227,6 +262,83 @@ export function OrcamentoPage({
   const [errorMsg, setErrorMsg] = useState('')
   const [avisoDimensionamento, setAvisoDimensionamento] = useState('')
   const [trocaManualPendente, setTrocaManualPendente] = useState(false)
+  const [leitura, setLeitura] = useState<LeituraKit>({ destino: '', progresso: '', erros: [] })
+  const [arquivoMesa, setArquivoMesa] = useState('')
+
+  async function importarFatiados(arquivos: File[], destino: string) {
+    if (leitura.progresso || isPending || !arquivos.length) return
+    const lote = destino === 'lote'
+    const mesa = destino === 'mesa'
+    const erros: string[] = []
+    let importados = 0
+    let pendentes = 0
+    if (arquivos.length > (lote ? 30 : 1)) {
+      setLeitura({ destino, progresso: '', erros: [lote ? 'Escolha até 30 arquivos por vez.' : 'Escolha um único arquivo.'] })
+      return
+    }
+    setErrorMsg('')
+    setLeitura({ destino, progresso: 'Abrindo leitor…', erros: [] })
+    try {
+      const { lerImpressaoKit, lerMiniaturaKit } = await import('@/lib/arquivos-fatiados.mjs')
+      const linhas = [...linhasKit]
+      const semFicha = (linha: LinhaKit) => !linha.ficha.minutos &&
+        linha.ficha.cores.every(cor => !cor.filamento && !cor.gramas)
+      for (const [indice, arquivo] of arquivos.entries()) {
+        setLeitura({ destino, progresso: `Lendo ${indice + 1} de ${arquivos.length} · ${arquivo.name}`, erros: [] })
+        try {
+          if (destino.startsWith('imagem-')) {
+            const miniatura = await lerMiniaturaKit(arquivo)
+            if (!miniatura) throw new Error('Este 3MF não tem uma prévia de placa ou capa disponível.')
+            alterarLinhaKit(destino.slice('imagem-'.length), { miniatura })
+            return
+          }
+          const dados = await lerImpressaoKit(arquivo, filamentos, !mesa)
+          if (!mesa && dados.cores.length > 16) throw new Error('Cada modelo aceita até 16 filamentos.')
+          const origem = `${arquivo.name} · ${formatarDuracao(dados.segundos)} no fatiador`
+          const cores = dados.cores.map(cor => ({ ...cor, id: gerarIdentificadorOperacao('cor') }))
+          if (mesa) {
+            setTempoHoras(dados.minutos / 60)
+            setMateriais(cores.map(cor => ({
+              id: cor.id, filamentoId: cor.filamento, pesoGasto: cor.gramas, origem: cor.origem, hex: cor.hex,
+            })))
+            setArquivoMesa(origem)
+            continue
+          }
+          const ficha = { minutos: dados.minutos, cores, arquivo: origem }
+          // No lote, preserve modelos já preenchidos. Nunca associe arquivos apenas pela ordem.
+          const chave = normalizarChaveTexto(dados.nome)
+          let posicao = lote
+            ? linhas.findIndex(linha => semFicha(linha) && normalizarChaveTexto(linha.nome) === chave)
+            : linhas.findIndex(linha => linha.id === destino)
+          if (lote && posicao < 0) {
+            if (linhas.some(linha => normalizarChaveTexto(linha.nome) === chave)) {
+              throw new Error('Já existe um modelo com esse nome e dados de impressão. Use o botão do modelo para substituí-los.')
+            }
+            posicao = linhas.findIndex(linha => semFicha(linha) && !linha.nome.trim() && linha.preco === '' && linha.quantidade === 1)
+          }
+          if (posicao >= 0) {
+            const anterior = linhas[posicao]
+            linhas[posicao] = { ...anterior, nome: anterior.nome.trim() || dados.nome, ficha, miniatura: dados.miniatura }
+          } else if (lote) {
+            if (linhas.length >= 100) throw new Error('O kit já atingiu 100 modelos.')
+            linhas.push({ ...novaLinhaKit(dados.nome), ficha, miniatura: dados.miniatura })
+          }
+          importados++
+          pendentes += cores.filter(cor => !cor.filamento).length
+        } catch (erro) {
+          erros.push(`${arquivo.name} — ${erro instanceof Error ? erro.message : 'Não foi possível ler o arquivo.'}`)
+        }
+      }
+      if (!mesa) setLinhasKit(linhas)
+    } catch {
+      erros.push('Não foi possível abrir o leitor. Recarregue a página e tente novamente.')
+    } finally {
+      const resumo = lote && importados
+        ? `Importados ${importados} de ${arquivos.length} arquivos. ${pendentes ? 'Escolha os filamentos em aberto.' : 'Confira as cores sugeridas.'}`
+        : undefined
+      setLeitura({ destino, progresso: '', erros, resumo })
+    }
+  }
 
   // ─── ADD ITEMS ──────────────────────────────────────────────────
   function addMaterial() {
@@ -255,6 +367,7 @@ export function OrcamentoPage({
       setPlates([{
         ...criarPlateBase(),
         nome: nomeDaPeca || 'Plate 1',
+        quantidadePecas: quantidade * (kit.quantidade || 1),
         tempoMinutos: tempoHoras === '' ? '' : Math.max(1, Math.round(Number(tempoHoras) * 60)),
         filamentos: materiais.length > 0 ? materiais.map((material) => ({
           id: gerarIdentificadorOperacao('plate-filamento'), filamentoId: material.filamentoId,
@@ -311,8 +424,10 @@ export function OrcamentoPage({
     const proximo = aplicarAlteracaoQuantidade({
       modoCalculo, quantidadeAtual: quantidade, novaQuantidade, tempoHoras, materiais, insumos,
     })
-    setTempoHoras(proximo.tempoHoras)
-    setMateriais(proximo.materiais)
+    if (!kitEncomenda) {
+      setTempoHoras(proximo.tempoHoras)
+      setMateriais(proximo.materiais)
+    }
     setInsumos(proximo.insumos)
     if (modoCalculo === MODO_CALCULO_PLATES && dimensionamentoPlates === DIMENSIONAMENTO_PLATES_AUTOMATICO) {
       const parciais = invalidarParciaisIncompativeis(plates, novaQuantidade)
@@ -353,6 +468,20 @@ export function OrcamentoPage({
   }
 
   // ─── CALCULATIONS ────────────────────────────────────────────────
+  const producaoKit = useMemo(() => {
+    if (!porModelo) return null
+    const fichasKit = linhasKit.map(({ ficha }) => ({
+      tempo_execucao_minutos: ficha.minutos,
+      filamentos: ficha.cores.map(cor => ({
+        filamento_id: Number(cor.filamento), gramas_por_execucao: Number(cor.gramas),
+      })),
+    }))
+    try {
+      return agruparImpressaoPorPeca(composicaoKit, quantidade, fichasKit)
+    } catch {
+      return null
+    }
+  }, [porModelo, linhasKit, composicaoKit, quantidade])
   const agregacaoPlates = useMemo(() => {
     if (modoCalculo !== MODO_CALCULO_PLATES) return null
     try {
@@ -384,13 +513,15 @@ export function OrcamentoPage({
   }, [modoCalculo, dimensionamentoPlates, plates, quantidade])
   const produtoEstoqueSelecionado = produtosAcabados.find(item => item.produto_versao_id === produtoVersaoEstoqueId)
   const atendimentoEstoque = atendimentoTipo === 'Estoque'
-  const th = atendimentoEstoque ? 0 : modoCalculo === MODO_CALCULO_PLATES
-    ? (agregacaoPlates?.tempoTotalHoras ?? 0)
+  const usarFichas = porModelo || modoCalculo === MODO_CALCULO_PLATES
+  const producao = porModelo ? producaoKit : agregacaoPlates
+  const th = atendimentoEstoque ? 0 : usarFichas
+    ? (producao?.tempoTotalHoras ?? 0)
     : Number(tempoHoras) || 0
-  const materiaisCalculados = useMemo(() => atendimentoEstoque ? [] : modoCalculo === MODO_CALCULO_PLATES
-    ? (agregacaoPlates?.materiais ?? [])
+  const materiaisCalculados = useMemo(() => atendimentoEstoque ? [] : usarFichas
+    ? (producao?.materiais ?? [])
     : materiais.map((material) => ({ filamento_id: Number(material.filamentoId), peso_gasto_gramas: Number(material.pesoGasto) })),
-  [atendimentoEstoque, modoCalculo, agregacaoPlates, materiais])
+  [atendimentoEstoque, usarFichas, producao, materiais])
   function ativarModoTradicional() {
     let transicao = resolverRetornoModoTradicional({ modoAtual: modoCalculo, agregacao: agregacaoPlates, plates })
     if (transicao.solicitarConfirmacao) {
@@ -470,21 +601,21 @@ export function OrcamentoPage({
   // O preço comercial informado prevalece sobre a sugestão da planilha.
   const desc = Number(desconto) || 0
   const freteC = Number(freteCobrado) || 0
-  const referenciaPreco = referenciasPrecos.find((item) => (
+  const referenciaPreco = precoPorPeca ? undefined : referenciasPrecos.find((item) => (
     item.cliente_id === Number(clienteId) &&
     normalizarChaveTexto(item.nome_da_peca) === normalizarChaveTexto(nomeDaPeca)
   ))
   const precoHistorico = referenciaPreco?.preco_unitario ?? null
   const precoAutomatico = aplicarPisoHistorico(calculo.precoUnitarioArredondado, precoHistorico)
-  const precoUnitario = precoUnitarioVenda === '' ? null : Number(precoUnitarioVenda)
+  const precoUnitario = kit.preco ?? (precoUnitarioVenda === '' ? null : Number(precoUnitarioVenda))
   const precoAplicado = precoUnitario ?? precoAutomatico
   // Enquanto o formulário ainda está vazio, a sugestão pode ser R$ 0,00.
   // Nesse estado não existe preço unitário comercial: usamos apenas o custo
   // calculado na prévia e deixamos a validação positiva para o envio.
   const precoAplicadoValido = Number.isFinite(precoAplicado) && precoAplicado > 0 ? precoAplicado : null
-  const baseComercial = precoAplicadoValido === null
-    ? calculo.totalArredondado
-    : arredondarMoeda(precoAplicadoValido * quantidade)
+  const baseComercial = precoAplicadoValido !== null
+    ? arredondarMoeda(precoAplicadoValido * quantidade)
+    : precoPorPeca ? 0 : calculo.totalArredondado
   const valorFinal = calcularValorVenda({
     custoCalculado: baseComercial,
     quantidade,
@@ -497,11 +628,50 @@ export function OrcamentoPage({
   const valorSinal = calcularValorSinal(valorFinal, sinalPercentual)
   const saldoAposSinal = arredondarMoeda(valorFinal - valorSinal)
 
+  function resultadoPeca(linha: LinhaKit) {
+    const { ficha } = linha
+    if (!ficha.minutos || !kit.quantidade) return null
+    let custoMaterial = 0
+    for (const cor of ficha.cores) {
+      const f = filamentos.find(item => item.id === Number(cor.filamento))
+      if (!f || !cor.gramas || cor.gramas <= 0) return null
+      custoMaterial += cor.gramas * f.preco_rolo / f.peso_rolo_gramas
+    }
+    const tempo = ficha.minutos / 60
+    const unidades = quantidade * kit.quantidade
+    const comuns = custoInsumos + calculo.materiaisAvulsos + calculo.maoObraAtiva +
+      calculo.custoEmbalagem + calculo.fretePago + calculo.setupProjeto
+    const custo = custoMaterial * (1 + margemPerdas) +
+      tempo * (custoHoraAplicado + potenciaAplicada * tarifaEnergia / 1000) + comuns / unidades
+    const receita = Number(linha.preco) + (freteC - desc) / unidades
+    return {
+      custo: fmt(arredondarMoeda(custo)),
+      lucro: precoPorPeca && Number(linha.preco) > 0 ? fmt(arredondarMoeda(receita * (1 - taxaVenda) - custo)) : null,
+    }
+  }
+
   // ─── SUBMIT ──────────────────────────────────────────────────────
   function handleSubmit(e?: React.SyntheticEvent) {
     e?.preventDefault()
+    if (leitura.progresso) return
     setErrorMsg('')
 
+    if (kit.erro) {
+      setErrorMsg(kit.erro)
+      return
+    }
+    if (porModelo && !producaoKit) {
+      const incompleta = linhasKit.find(linha => !linha.ficha.minutos ||
+        linha.ficha.cores.some(cor => !cor.filamento || Number(cor.gramas) <= 0))
+      setErrorMsg(incompleta
+        ? `Informe o tempo, o filamento e os gramas de uma unidade de “${incompleta.nome}”.`
+        : 'Revise as quantidades, os tempos e os filamentos dos modelos.')
+      return
+    }
+    if (juntos && (!th || !materiais.length || materiais.some(m => !m.filamentoId || Number(m.pesoGasto) <= 0))) {
+      setErrorMsg('Informe o tempo total e o consumo em gramas de cada filamento da impressão conjunta.')
+      return
+    }
     const erroParcialReal = dimensionamentoPlates === DIMENSIONAMENTO_PLATES_AUTOMATICO
       ? estadosParciaisReais.flatMap((estado) => estado.erros)[0]
       : null
@@ -544,11 +714,7 @@ export function OrcamentoPage({
       return
     }
 
-    const payloadMateriais = atendimentoEstoque ? [] : (modoCalculo === MODO_CALCULO_PLATES ? materiaisCalculados.map((item) => ({
-      filamentoId: String(item.filamento_id), pesoGasto: item.peso_gasto_gramas,
-    })) : materiais)
-      .filter(m => m.filamentoId && m.pesoGasto)
-      .map(m => ({ filamento_id: Number(m.filamentoId), peso_gasto_gramas: Number(m.pesoGasto) }))
+    const payloadMateriais = materiaisCalculados.filter(m => m.filamento_id && m.peso_gasto_gramas)
 
     const payloadInsumos = (atendimentoEstoque ? [] : insumos)
       .filter(i => i.insumoId && i.quantidade)
@@ -557,6 +723,7 @@ export function OrcamentoPage({
     startTransition(async () => {
       const payload = {
         nome_da_peca: nomeDaPeca,
+        composicao_kit: composicaoKit,
         cliente_id: Number(clienteId),
         tempo_impressao_horas: th,
         quantidade,
@@ -580,9 +747,10 @@ export function OrcamentoPage({
         condicao_pagamento: condicaoPagamento,
         pedido_origem_id: pedidoEdicaoId ? undefined : pedidoInicial?.origem_id,
         preco_unitario: precoUnitario ?? undefined,
-        modo_calculo: modoCalculo,
-        plates_dimensionamento: dimensionamentoPlates,
-        plates: modoCalculo === MODO_CALCULO_PLATES ? plates.map(plateParaEntrada) : [],
+        impressao_por_peca: porModelo,
+        modo_calculo: porModelo ? MODO_CALCULO_PLATES : modoCalculo,
+        plates_dimensionamento: porModelo ? DIMENSIONAMENTO_PLATES_MANUAL : dimensionamentoPlates,
+        plates: producaoKit?.plates ?? (modoCalculo === MODO_CALCULO_PLATES ? plates.map(plateParaEntrada) : []),
         plates_quantidade_revisada: modoCalculo === MODO_CALCULO_PLATES ? quantidadePlatesRevisada ?? undefined : undefined,
         atendimento_tipo: atendimentoTipo,
         produto_versao_estoque_id: atendimentoEstoque ? produtoVersaoEstoqueId ?? undefined : undefined,
@@ -620,7 +788,7 @@ export function OrcamentoPage({
         <a href="#quote-details">
           <Box size={17} /> Pedido
         </a>
-        <a href={atendimentoEstoque ? "#quote-details" : "#quote-materials"}>
+        <a href={atendimentoEstoque ? "#quote-details" : porModelo ? "#kit-print" : "#quote-materials"}>
           <Layers3 size={17} />{" "}
           {atendimentoEstoque ? "Produto em estoque" : "Materiais e produção"}
         </a>
@@ -628,7 +796,7 @@ export function OrcamentoPage({
           <Truck size={17} /> Valores e entrega
         </a>
       </nav>
-      <form onSubmit={handleSubmit} className="studio-quote-form space-y-6">
+      <form onSubmit={handleSubmit} className="studio-quote-form space-y-6" inert={Boolean(leitura.progresso) || isPending}>
         {pedidoInicial && !pedidoEdicaoId && (
           <div className="rounded-xl border border-accent/20 bg-accent/[0.06] p-4 text-xs leading-5 text-accent/80">
             Cópia de{" "}
@@ -769,7 +937,7 @@ export function OrcamentoPage({
               </span>
             </label>
           )}
-          {!atendimentoEstoque && (
+          {!atendimentoEstoque && !vendaKit && (
             <div className="ops-calculation-mode">
               <button
                 type="button"
@@ -795,11 +963,12 @@ export function OrcamentoPage({
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
             <label className="flex flex-col gap-2 sm:col-span-2">
               <span className="text-xs font-medium text-secondary-foreground">
-                Nome da peça / Projeto
+                {vendaKit ? "Nome do kit" : "Nome da peça / Projeto"}
               </span>
               <input
                 required
                 value={nomeDaPeca}
+                placeholder={vendaKit ? "Ex. Kit de charms para Crocs" : undefined}
                 onChange={(e) => setNomeDaPeca(e.target.value)}
                 className="h-11 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-accent/60 outline-none"
               />
@@ -826,7 +995,7 @@ export function OrcamentoPage({
             </label>
             <label className="flex flex-col gap-2">
               <span className="text-xs font-medium text-secondary-foreground">
-                Quantidade comercial
+                {vendaKit ? "Quantidade de kits" : "Quantidade comercial"}
               </span>
               <input
                 required
@@ -839,7 +1008,167 @@ export function OrcamentoPage({
                 className="h-11 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-accent/60 outline-none"
               />
             </label>
-            {!atendimentoEstoque &&
+            <div className="rounded-xl border border-border p-4 sm:col-span-2">
+              <label className="flex cursor-pointer items-center gap-3">
+                <input
+                  type="checkbox"
+                  checked={vendaKit}
+                  onChange={e => {
+                    setVendaKit(e.target.checked)
+                    if (e.target.checked && !linhasKit[0].nome && (tempoHoras || materiais.length)) {
+                      setImpressaoIndividual(false)
+                    }
+                  }}
+                  className="size-4 shrink-0 accent-accent"
+                />
+                <span className="text-sm font-medium">Vender como kit</span>
+              </label>
+              {vendaKit ? (
+                <div className="mt-4 space-y-3">
+                  <p className="text-xs font-medium text-secondary-foreground">Preço de venda</p>
+                  <div className="grid grid-cols-2 gap-1 rounded-lg bg-background p-1">
+                    {['Preço por peça', 'Preço fechado'].map((rotulo, indice) => (
+                      <button key={rotulo} type="button" aria-pressed={porPeca === (indice === 0)}
+                        onClick={() => setPorPeca(indice === 0)}
+                        className="rounded-md px-2 py-2 text-xs font-medium text-muted-foreground aria-pressed:bg-accent/15 aria-pressed:text-accent">
+                        {rotulo}
+                      </button>
+                    ))}
+                  </div>
+                  {kitEncomenda && (
+                    <div id="kit-print" className="scroll-mt-6 space-y-2">
+                      <p className="text-xs font-medium text-secondary-foreground">Tempo e filamentos</p>
+                      <div className="flex flex-wrap gap-1 rounded-lg bg-background p-1">
+                        {[
+                          { nome: 'Por peça', ativo: porModelo, acao: () => { setModoCalculo('Tradicional'); setImpressaoIndividual(true) } },
+                          { nome: 'Todos juntos', ativo: juntos, acao: () => {
+                            setModoCalculo('Tradicional')
+                            setImpressaoIndividual(false)
+                            if (!materiais.length) addMaterial()
+                          } },
+                          { nome: 'Cálculo por plates', ativo: modoCalculo === 'Plates', acao: ativarModoPlates },
+                        ].map(opcao => (
+                          <button key={opcao.nome} type="button" aria-pressed={opcao.ativo}
+                            onClick={() => { opcao.acao(); setErrorMsg('') }}
+                            className="flex-1 whitespace-nowrap rounded-md px-2 py-2 text-xs font-medium text-muted-foreground aria-pressed:bg-accent/15 aria-pressed:text-accent">
+                            {opcao.nome}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="text-xs leading-5 text-muted-foreground">
+                        {porModelo
+                          ? 'Informe o tempo e os gramas de uma unidade de cada modelo. O ERP multiplica pelas quantidades e divide os custos e ajustes comuns igualmente entre as peças.'
+                          : juntos
+                            ? 'Em Materiais e produção, informe uma única vez os totais do fatiador para o pedido inteiro.'
+                            : 'Informe os dados de cada placa em Materiais e produção.'}
+                      </p>
+                      {porModelo && (
+                        <div className="space-y-2 rounded-xl border border-dashed border-border p-3">
+                          <SeletorFatiado destino="lote" rotulo="Importar vários 3MF" leitura={leitura} importar={importarFatiados} />
+                          <p className="text-xs leading-5 text-muted-foreground">
+                            Selecione até 30 arquivos fatiados, um por modelo. Inclua apenas uma unidade por arquivo.
+                            Todas as placas são somadas. Confira as cores e o tempo arredondado ao minuto.
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  <p className="text-xs leading-5 text-muted-foreground">
+                    Para um único conjunto, use 1 kit. Digite os modelos ou cole uma lista, um nome por linha. {porPeca
+                      ? "Os preços aparecem no PDF e no portal do cliente."
+                      : "Informe o preço do kit em Valores e entrega."}
+                  </p>
+                  {linhasKit.map((linha, indice) => {
+                    const resultado = porModelo ? resultadoPeca(linha) : null
+                    return (
+                    <div key={linha.id} className="flex flex-wrap items-end gap-2 border-b border-border pb-3">
+                      <div className="flex min-w-0 basis-full items-end gap-3 sm:flex-[1_1_13rem]">
+                      {linha.miniatura ? (
+                        <div className="relative shrink-0">
+                          <MiniaturaKit src={linha.miniatura} nome={linha.nome || `Modelo ${indice + 1}`} />
+                          <button type="button" aria-label={`Remover imagem do modelo ${indice + 1}`}
+                            className="absolute -right-2 -top-2 rounded-full border border-border bg-card p-1 hover:text-destructive"
+                            onClick={() => alterarLinhaKit(linha.id, { miniatura: null })}><X size={11} /></button>
+                        </div>
+                      ) : (
+                        <label title="Extrair só a imagem de um 3MF" className="relative flex size-12 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-dashed border-border bg-subtle text-muted-foreground hover:text-accent focus-within:ring-2 focus-within:ring-accent">
+                          <ImagePlus size={18} />
+                          <input type="file" accept=".3mf" aria-label={`Importar apenas imagem do modelo ${indice + 1}`}
+                            className="absolute inset-0 w-full cursor-pointer opacity-0"
+                            onChange={e => {
+                              const arquivos = Array.from(e.target.files ?? [])
+                              e.target.value = ''
+                              return importarFatiados(arquivos, 'imagem-' + linha.id)
+                            }} />
+                        </label>
+                      )}
+                      <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs text-muted-foreground">
+                        Modelo {indice + 1}
+                        <input required maxLength={80} placeholder="Ex. Estrela amarela" value={linha.nome}
+                          onChange={e => alterarLinhaKit(linha.id, { nome: e.target.value })}
+                          onPaste={e => {
+                            const nomes = e.clipboardData.getData('text').split(/\r\n?|\n/).map(nome => nome.trim()).filter(Boolean)
+                            if (nomes.length < 2) return
+                            e.preventDefault()
+                            if (linhasKit.length + nomes.length - 1 > 100) {
+                              setErrorMsg('Informe até 100 modelos por kit.')
+                              return
+                            }
+                            setLinhasKit([...linhasKit.slice(0, indice), { ...linha, nome: nomes[0] },
+                              ...nomes.slice(1).map(novaLinhaKit), ...linhasKit.slice(indice + 1)])
+                          }}
+                          className="h-10 min-w-0 rounded-lg border border-border bg-background px-2 text-sm text-foreground" />
+                      </label>
+                      </div>
+                      <label className="flex w-16 flex-col gap-1 text-xs text-muted-foreground">
+                        Qtd.
+                        <input required type="number" min="1" max="100000" step="1" aria-label={`Quantidade do modelo ${indice + 1}`}
+                          value={linha.quantidade} onChange={e => alterarLinhaKit(linha.id, { quantidade: e.target.value === '' ? '' : Number(e.target.value) })}
+                          className="h-10 rounded-lg border border-border bg-background px-2 text-sm text-foreground" />
+                      </label>
+                      {porPeca && <>
+                        <label className="flex w-24 flex-col gap-1 text-xs text-muted-foreground">
+                          R$ por peça
+                          <input required type="number" min="0.01" step="0.01" inputMode="decimal" placeholder="0,00"
+                            aria-label={`Preço do modelo ${indice + 1}`} value={linha.preco}
+                            onChange={e => alterarLinhaKit(linha.id, { preco: e.target.value === '' ? '' : Number(e.target.value) })}
+                            className="h-10 rounded-lg border border-border bg-background px-2 text-sm text-foreground" />
+                        </label>
+                        <span className="ml-auto py-3 text-right text-xs tabular-nums sm:min-w-16">
+                          {linha.preco && linha.quantidade ? fmt(linha.preco * linha.quantidade) : '—'}
+                        </span>
+                      </>}
+                      <button type="button" aria-label={`Remover modelo ${indice + 1}`} disabled={linhasKit.length === 1}
+                        onClick={() => setLinhasKit(atuais => atuais.filter(item => item.id !== linha.id))}
+                        className="p-2.5 text-muted-foreground hover:text-destructive disabled:opacity-25"><Trash2 size={16} /></button>
+                      {leitura.destino === 'imagem-' + linha.id && leitura.erros.map(erro =>
+                        <p className="basis-full break-words text-xs text-destructive" role="alert" key={erro}>{erro}</p>)}
+                      {porModelo && (
+                        <ImpressaoPecaKit ficha={linha.ficha} numero={indice + 1} filamentos={filamentos}
+                          destino={linha.id} leitura={leitura} importar={importarFatiados}
+                          alterar={ficha => alterarLinhaKit(linha.id, { ficha })}
+                          custo={resultado?.custo ?? null} lucro={resultado?.lucro ?? null} />
+                      )}
+                    </div>
+                    )
+                  })}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <button type="button" disabled={linhasKit.length >= 100}
+                      onClick={() => setLinhasKit([...linhasKit, novaLinhaKit()])}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-subtle px-3 py-2 text-xs disabled:opacity-50">
+                      <Plus size={14} /> Adicionar peça
+                    </button>
+                    <span className="text-xs font-medium text-accent" aria-live="polite">
+                      {kit.quantidade} {kit.quantidade === 1 ? "peça" : "peças"} por kit
+                      {porPeca && ` · ${fmt(kit.preco ?? 0)}`}
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <p className="mt-1 pl-7 text-xs text-muted-foreground">Inclua vários modelos no pedido, com preço por peça ou pelo conjunto.</p>
+              )}
+            </div>
+            {!atendimentoEstoque && !vendaKit &&
               modoCalculo === MODO_CALCULO_TRADICIONAL && (
                 <label className="flex flex-col gap-2">
                   <span className="text-xs font-medium text-secondary-foreground">
@@ -894,7 +1223,7 @@ export function OrcamentoPage({
         </section>
 
         {/* 2. Filamentos */}
-        {!atendimentoEstoque && modoCalculo === MODO_CALCULO_TRADICIONAL && (
+        {!atendimentoEstoque && !porModelo && modoCalculo === MODO_CALCULO_TRADICIONAL && (
           <section
             id="quote-materials"
             className="studio-form-card rounded-2xl border border-border bg-card p-6 shadow-2xl"
@@ -905,18 +1234,31 @@ export function OrcamentoPage({
                   <Layers3 size={20} />
                 </span>
                 <div>
-                  <h2>Materiais e cores</h2>
-                  <p>Selecione os filamentos e o consumo da produção.</p>
+                  <h2>{juntos ? "Impressão conjunta" : "Materiais e cores"}</h2>
+                  <p>{juntos ? `Use os totais do fatiador para as ${kit.quantidade * quantidade} peças do pedido. Se mudar as quantidades, revise os totais.` : "Selecione os filamentos e o consumo da produção."}</p>
                 </div>
               </div>
             </div>
             <div className="space-y-4">
+              {juntos && (
+                <div className="space-y-2">
+                  <SeletorFatiado destino="mesa" rotulo="Importar 3MF da mesa" leitura={leitura}
+                    importar={importarFatiados} arquivo={arquivoMesa} />
+                  <p className="text-xs text-muted-foreground">
+                    Use um arquivo fatiado com o conjunto inteiro. A importação substitui o tempo e os filamentos pelos totais de todas as placas.
+                  </p>
+                  <p className="text-xs font-medium text-secondary-foreground">Tempo total de impressão</p>
+                  <TempoImpressao minutos={Math.round(Number(tempoHoras) * 60)} rotulo="do pedido"
+                    alterar={minutos => setTempoHoras(minutos / 60)} />
+                </div>
+              )}
               {materiais.map((m, idx) => (
                 <div
                   key={m.id}
                   className="flex flex-col gap-4 sm:flex-row sm:items-end"
                 >
                   <label className="flex-1 flex flex-col gap-2">
+                    {juntos && m.origem && <CorDoArquivo origem={m.origem} hex={m.hex} selecionado={!!m.filamentoId} />}
                     {idx === 0 && (
                       <span className="text-[11px] font-medium uppercase text-muted-foreground">
                         Filamento
@@ -949,7 +1291,7 @@ export function OrcamentoPage({
                     )}
                     <input
                       type="number"
-                      step="0.1"
+                      step={juntos ? "0.001" : "0.1"}
                       min="0"
                       value={m.pesoGasto}
                       onChange={(e) => {
@@ -1771,14 +2113,15 @@ export function OrcamentoPage({
             </label>
             <label className="flex flex-col gap-2">
               <span className="text-xs font-medium text-accent">
-                Preço de venda por unidade (R$)
+                {precoPorPeca ? "Total das peças por kit (R$)" : vendaKit ? "Preço fechado por kit (R$)" : "Preço de venda por unidade (R$)"}
               </span>
               <input
                 type="number"
                 min="0.01"
                 step="0.01"
                 placeholder={`Automático: ${fmt(precoAutomatico)}`}
-                value={precoUnitarioVenda}
+                readOnly={precoPorPeca}
+                value={precoPorPeca ? kit.preco ?? 0 : precoUnitarioVenda}
                 onChange={(e) =>
                   setPrecoUnitarioVenda(
                     e.target.value === "" ? "" : Number(e.target.value),
@@ -1787,8 +2130,9 @@ export function OrcamentoPage({
                 className="h-11 rounded-lg border border-accent/30 bg-accent/[0.05] px-3 text-sm text-foreground focus:border-accent outline-none"
               />
               <span className="text-[10px] text-muted-foreground">
-                Editável. Vazio usa o maior valor entre a sugestão e o histórico
-                deste cliente.
+                {precoPorPeca ? "Altere os preços na lista de peças do pedido." : vendaKit
+                  ? "Informe o preço do conjunto completo. Em branco, o ERP calcula o preço por kit."
+                  : "Editável. Vazio usa o maior valor entre a sugestão e o histórico deste cliente."}
               </span>
             </label>
             <label className="flex flex-col gap-2">
@@ -1932,7 +2276,8 @@ export function OrcamentoPage({
           <div>
             <h2>Resumo financeiro</h2>
             <p>
-              {nomeDaPeca || "Pedido sem nome"} · {quantidade} un.
+              {nomeDaPeca || "Pedido sem nome"} · {quantidade} {vendaKit ? (quantidade === 1 ? "kit" : "kits") : "un."}
+              {vendaKit && ` · ${kit.quantidade * quantidade} ${kit.quantidade * quantidade === 1 ? "peça" : "peças"}`}
             </p>
           </div>
         </div>
@@ -1950,6 +2295,27 @@ export function OrcamentoPage({
           </p>
         </div>
 
+        {(porModelo || juntos) && (
+          <div className="mb-5 space-y-2 rounded-xl bg-subtle p-4 text-xs">
+            <p className="font-medium">{porModelo ? "Impressão por peça" : "Impressão conjunta"}</p>
+            {porModelo && !producaoKit ? (
+              <p className="text-muted-foreground">Complete o tempo e os filamentos de cada modelo para calcular o total.</p>
+            ) : (
+              <>
+                <p className="flex justify-between"><span>Tempo total</span><strong>{formatarDuracao(th * 3600)}</strong></p>
+                <p className="flex justify-between"><span>Filamento total</span>
+                  <strong>{materiaisCalculados.reduce((soma, m) => soma + m.peso_gasto_gramas, 0).toLocaleString('pt-BR')} g</strong>
+                </p>
+                {materiaisCalculados.map((m, i) => {
+                  const f = filamentos.find(item => item.id === m.filamento_id)
+                  return f && <p key={i} className="flex justify-between gap-2 text-muted-foreground">
+                    <span>{f.material} {f.cor}</span><span>{m.peso_gasto_gramas.toLocaleString('pt-BR')} g</span>
+                  </p>
+                })}
+              </>
+            )}
+          </div>
+        )}
         {modoCalculo === MODO_CALCULO_PLATES && (
           <div className="mb-5 rounded-xl border border-accent/20 bg-accent/[0.05] p-4 text-xs">
             <div className="grid grid-cols-2 gap-3 text-secondary-foreground">
@@ -2140,7 +2506,7 @@ export function OrcamentoPage({
             </span>
           </div>
           <div className="flex justify-between text-secondary-foreground">
-            <span>Sugestão por unidade</span>
+            <span>Sugestão por {vendaKit ? "kit" : "unidade"}</span>
             <span className="font-mono text-secondary-foreground">
               {fmt(calculo.precoUnitarioArredondado)}
             </span>
@@ -2167,7 +2533,7 @@ export function OrcamentoPage({
             <span className="font-mono">{fmt(baseComercial)}</span>
           </div>
 
-          {precoAplicado !== calculo.precoUnitarioArredondado && (
+          {!precoPorPeca && precoAplicado !== calculo.precoUnitarioArredondado && (
             <button
               type="button"
               onClick={() =>
@@ -2179,7 +2545,7 @@ export function OrcamentoPage({
               unidade
             </button>
           )}
-          {precoUnitario !== null && (
+          {!precoPorPeca && precoUnitario !== null && (
             <button
               type="button"
               onClick={() => setPrecoUnitarioVenda("")}
@@ -2249,10 +2615,10 @@ export function OrcamentoPage({
 
         <button
           onClick={handleSubmit}
-          disabled={isPending}
+          disabled={isPending || Boolean(leitura.progresso)}
           className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-accent py-3.5 text-sm font-bold text-accent-foreground transition hover:bg-accent-hover disabled:opacity-50"
         >
-          {isPending
+          {leitura.progresso ? "Importando…" : isPending
             ? "Salvando..."
             : pedidoEdicaoId
               ? "Salvar alterações"

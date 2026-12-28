@@ -1,6 +1,7 @@
-import { PDFDocument, StandardFonts, rgb, type PDFPage } from 'pdf-lib'
+import { PageSizes, PDFDocument, StandardFonts, rgb, type PDFPage } from 'pdf-lib'
 import { getPedidoDetalhes } from '@/app/actions/operacao'
 import { exigirSessao } from '@/lib/session'
+import { linhasKitPdf } from '@/lib/kit-pdf'
 
 export const runtime = 'nodejs'
 
@@ -38,7 +39,7 @@ export async function GET(_request: Request, context: RouteContext<'/api/pedidos
     let y = 0
 
     const novaPagina = () => {
-      page = document.addPage([595.28, 841.89])
+      page = document.addPage(PageSizes.A4)
       y = 790
       page.drawText('SALGE 3D', { x: 42, y, size: 18, font: bold, color: accent })
       page.drawText('ORDEM INTERNA DE PRODUÇÃO', { x: 286, y: y + 2, size: 10, font: bold, color: dark })
@@ -71,10 +72,29 @@ export async function GET(_request: Request, context: RouteContext<'/api/pedidos
     secao('Pedido')
     linha('Projeto', pedido.nome_da_peca)
     linha('Cliente', pedido.cliente_nome)
-    linha('Quantidade', `${numero(pedido.quantidade)} unidade(s)`)
+    linha('Quantidade', `${numero(pedido.quantidade)} ${pedido.composicao_kit ? (pedido.quantidade === 1 ? 'kit' : 'kits') : 'unidade(s)'}`)
     linha('Entrega prevista', dataBr(pedido.data_entrega))
-    linha('Tempo estimado', `${numero(pedido.tempo_impressao_horas)} hora(s)`)
+    const minutos = Math.round(pedido.tempo_impressao_horas * 60)
+    linha('Tempo estimado', `${Math.floor(minutos / 60)}h ${minutos % 60}min`)
     if (pedido.descricao) linha('Descrição', pedido.descricao)
+
+    if (pedido.impressao_por_peca) {
+      secao('Impressão por peça · quantidades do pedido inteiro')
+      for (const plate of pedido.plates) {
+        garantir(37)
+        const titulo = linhasKitPdf([{ nome: plate.nome, quantidade: plate.repeticoes, preco_unitario: null }], regular)
+        for (const { texto } of titulo) item(texto)
+        linha('Tempo por peça', `${plate.tempo_execucao_minutos} min`)
+        for (const cor of plate.filamentos) {
+          const material = pedido.materiais.find(m => m.filamento_id === cor.filamento_id)
+          linha('Consumo por peça', `${numero(cor.gramas_por_execucao, 3)} g · ${material?.nome ?? 'Filamento #' + cor.filamento_id}`)
+        }
+      }
+    } else if (pedido.composicao_kit) {
+      const total = pedido.composicao_kit.reduce((soma, item) => soma + item.quantidade, 0) * pedido.quantidade
+      secao(`Composição de cada kit · ${total} peças no pedido`)
+      for (const { texto } of linhasKitPdf(pedido.composicao_kit, regular)) item(texto)
+    }
 
     secao('Perfil técnico fixado no pedido')
     if (pedido.perfil_tecnico) {
@@ -93,7 +113,7 @@ export async function GET(_request: Request, context: RouteContext<'/api/pedidos
     secao('Materiais previstos')
     if (pedido.materiais.length === 0 && pedido.insumos.length === 0) item('Nenhum material cadastrado.')
     for (const material of pedido.materiais) {
-      item(`${material.nome}: ${numero(material.peso_gasto_gramas)} g`)
+      item(`${material.nome}: ${numero(material.peso_gasto_gramas, 3)} g`)
     }
     for (const insumo of pedido.insumos) {
       item(`${insumo.nome}: ${numero(insumo.quantidade)} ${insumo.unidade}`)

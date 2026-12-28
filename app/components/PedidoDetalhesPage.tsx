@@ -15,6 +15,7 @@ import {
   type PedidoDetalhes,
 } from '@/app/actions/operacao'
 import { RecebimentoModal } from './RecebimentoModal'
+import { ComposicaoKit } from './ComposicaoKit'
 import { atualizarStatusPedido, excluirPedido } from '@/app/actions/pedidos'
 import { salvarModeloOrcamento } from '@/app/actions/modelos-orcamento'
 import { WhatsAppModal } from './WhatsAppModal'
@@ -186,6 +187,7 @@ export function PedidoDetalhesPage({ pedido, impressoras, filamentos, contasDeEn
       </div>
 
       {mensagem && <div className="mb-5 rounded-xl border border-border bg-subtle p-3 text-sm text-secondary-foreground">{mensagem}</div>}
+      {pedido.composicao_kit && <ComposicaoKit composicao={pedido.composicao_kit} quantidade={pedido.quantidade} />}
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {[['Venda', fmtBRL(pedido.valor_total_cobrado)], [custoHistorico ? 'Custo histórico' : 'Custo real', fmtBRL(pedido.custo_real)], ['Lucro líquido', fmtBRL(pedido.lucro_liquido)], ['Margem', `${pedido.margem_percentual.toFixed(1)}%`]].map(([label, value], index) => <div key={label} className="rounded-2xl border border-border bg-card p-5"><p className="text-xs text-muted-foreground">{label}</p><p className={`mt-2 text-2xl font-semibold ${index >= 2 ? (pedido.lucro_liquido >= 0 ? 'text-accent' : 'text-destructive') : ''}`}>{value}</p></div>)}
@@ -215,16 +217,20 @@ export function PedidoDetalhesPage({ pedido, impressoras, filamentos, contasDeEn
           {pedido.orcamento_status === 'Aprovado' && <ChecklistPedido pedidoId={pedido.id} itens={pedido.checklist} />}
 
           {pedido.modo_calculo === 'Plates' && <section className="rounded-2xl border border-accent/15 bg-card p-6">
-            <h2 className="font-semibold">Composição técnica por plates</h2>
+            <h2 className="font-semibold">{pedido.impressao_por_peca ? 'Impressão por peça do kit' : 'Composição técnica por plates'}</h2>
             <p className="mt-1 text-xs text-muted-foreground">{pedido.quantidade} unidades comerciais · {dimensionamentoAutomatico?.totalExecucoes ?? pedido.plates.reduce((total, plate) => total + plate.repeticoes, 0)} execuções físicas · {pedido.tempo_impressao_horas.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} h no total · {dimensionamentoAutomatico ? 'dimensionamento automático' : 'composição manual'}</p>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               {pedido.plates.map((plate, index) => <article key={plate.id} className="rounded-xl bg-subtle p-4 text-sm">
                 <div className="flex items-start justify-between gap-3"><strong>{plate.nome}</strong><span className="rounded-full bg-accent/10 px-2 py-1 text-[10px] text-accent">{dimensionamentoAutomatico ? `${dimensionamentoAutomatico.execucoes[index].totalExecucoes}×` : `${plate.repeticoes}×`}</span></div>
-                <p className="mt-2 text-xs text-muted-foreground">{plate.quantidade_pecas} peças físicas/plate · {Math.floor(plate.tempo_execucao_minutos / 60)}h {plate.tempo_execucao_minutos % 60}min por execução{plate.capacidade_comercial ? ` · atende ${plate.capacidade_comercial} unidades comerciais` : ''}</p>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {!pedido.impressao_por_peca && `${plate.quantidade_pecas} peças físicas/plate · `}
+                  {Math.floor(plate.tempo_execucao_minutos / 60)}h {plate.tempo_execucao_minutos % 60}min por {pedido.impressao_por_peca ? 'peça' : 'execução'}
+                  {plate.capacidade_comercial ? ` · atende ${plate.capacidade_comercial} unidades comerciais` : ''}
+                </p>
                 {dimensionamentoAutomatico?.execucoes[index].parcial && <p className={`mt-2 text-xs ${dimensionamentoAutomatico.execucoes[index].parcial.estimada ? 'text-warning' : 'text-success'}`}>{dimensionamentoAutomatico.execucoes[index].parcial.estimada ? 'Plate parcial estimada proporcionalmente' : 'Plate parcial com valores reais'} · {dimensionamentoAutomatico.execucoes[index].quantidadeParcial} unidade(s)</p>}
                 <div className="mt-3 space-y-1 border-t border-border pt-3 text-xs text-muted-foreground">{plate.filamentos.map((material) => {
                   const agregado = pedido.materiais.find((item) => item.filamento_id === material.filamento_id)
-                  return <p key={material.filamento_id} className="flex justify-between gap-3"><span>{agregado?.nome ?? `Filamento #${material.filamento_id}`}</span><span>{material.gramas_por_execucao.toLocaleString('pt-BR')} g/execução</span></p>
+                  return <p key={material.filamento_id} className="flex justify-between gap-3"><span>{agregado?.nome ?? `Filamento #${material.filamento_id}`}</span><span>{material.gramas_por_execucao.toLocaleString('pt-BR')} g/{pedido.impressao_por_peca ? 'peça' : 'execução'}</span></p>
                 })}</div>
               </article>)}
             </div>

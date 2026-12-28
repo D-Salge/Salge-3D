@@ -4,24 +4,34 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
+import JSZip from 'jszip'
+import sharp from 'sharp'
+import * as fatiados from '../lib/arquivos-fatiados.mjs'
 import * as formulario from '../lib/orcamento-formulario.mjs'
 import * as orcamento from '../lib/orcamento.mjs'
 import * as plates from '../lib/orcamento-plates.mjs'
 import * as sinal from '../lib/sinal.mjs'
 
 const require = createRequire(import.meta.url)
-const codigo = ts.transpileModule(readFileSync(new URL('../app/components/OrcamentoPage.tsx', import.meta.url), 'utf8'), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
-}).outputText
+function compilar(componente) {
+  return ts.transpileModule(readFileSync(new URL(`../app/components/${componente}.tsx`, import.meta.url), 'utf8'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText
+}
+const codigo = compilar('OrcamentoPage')
+const codigoKit = compilar('ImpressaoPecaKit')
+const codigoMiniatura = compilar('MiniaturaKit')
 
 function texto(no) {
   if (no == null || typeof no === 'boolean') return ''
   if (Array.isArray(no)) return no.map(texto).join('')
+  if (typeof no.type === 'function') return texto(no.type(no.props))
   return typeof no === 'object' ? texto(no.props?.children) : String(no)
 }
 function encontrar(no, predicado) {
   if (!no || typeof no !== 'object') return null
   if (Array.isArray(no)) return no.map(item => encontrar(item, predicado)).find(Boolean) ?? null
+  if (typeof no.type === 'function') return encontrar(no.type(no.props), predicado)
   return predicado(no) ? no : encontrar(no.props?.children, predicado)
 }
 
@@ -33,6 +43,7 @@ function montar(pedidoInicial = null, produtosAcabados = []) {
   let confirmar = true
   const mocks = {
     react: {
+      useRef: current => ({ current }),
       useState(inicial) {
         const indice = cursor++
         if (!(indice in estados)) estados[indice] = typeof inicial === 'function' ? inicial() : inicial
@@ -41,19 +52,28 @@ function montar(pedidoInicial = null, produtosAcabados = []) {
       useMemo: executar => executar(), useTransition: () => [false, executar => executar()],
     },
     'next/navigation': { useRouter: () => ({ refresh() {}, push() {} }) },
+    'next/image': { default: 'img' },
     '@/app/actions/pedidos': { criarPedido: async dados => { gravacoes.push(dados); return { success: true } }, atualizarOrcamento: async () => { throw new Error('Não deveria editar neste teste') } },
     '@/lib/orcamento-formulario.mjs': formulario,
+    '@/lib/arquivos-fatiados.mjs': fatiados,
     '@/lib/orcamento.mjs': orcamento,
     '@/lib/orcamento-plates.mjs': plates,
     '@/lib/sinal.mjs': sinal,
     '@/lib/identificador-operacao': { gerarIdentificadorOperacao: prefixo => `${prefixo}-${Math.random()}` },
   }
-  const contexto = vm.createContext({ exports: {}, require: nome => mocks[nome] ?? require(nome), window: {
+  const contexto = vm.createContext({ exports: {}, Error, setTimeout() {}, require: nome => mocks[nome] ?? require(nome), window: {
     confirm: mensagem => { confirmacoes.push(mensagem); return confirmar },
   } })
+  mocks['./ImpressaoPecaKit'] = {}
+  mocks['./MiniaturaKit'] = {}
+  vm.runInNewContext(codigoMiniatura, { exports: mocks['./MiniaturaKit'], require: contexto.require })
+  vm.runInNewContext(codigoKit, { exports: mocks['./ImpressaoPecaKit'], require: contexto.require })
   new vm.Script(codigo).runInContext(contexto)
   const props = {
-    clientes: [{ id: 1, nome: 'Cliente' }], filamentos: [{ id: 1, material: 'PLA', cor: 'Branco', preco_rolo: 100, peso_rolo_gramas: 1000 }],
+    clientes: [{ id: 1, nome: 'Cliente' }], filamentos: [
+      { id: 1, material: 'PLA', cor: 'Branco', preco_rolo: 100, peso_rolo_gramas: 1000 },
+      { id: 2, material: 'PLA', cor: 'Preto', preco_rolo: 200, peso_rolo_gramas: 1000 },
+    ],
     insumosList: [], impressoras: [], custoHoraMaquina: 2, tarifaEnergia: 1, potenciaW: 100,
     margemPerdasPadrao: 0.1, taxaVenda: 0, valorHoraTrabalho: 25, fatorB2CPersonalizado: 2,
     fatorB2BPiloto: 1.8, fatorB2BRecorrente: 1.5, pedidoMinimoB2B: 80, referenciasPrecos: [],
@@ -69,6 +89,9 @@ function montar(pedidoInicial = null, produtosAcabados = []) {
     async clicar(nome) { await this.botao(nome).props.onClick(); render() },
     texto: () => texto(arvore),
     async enviar() { const form = encontrar(arvore, item => item.type === 'form'); await form.props.onSubmit({ preventDefault() {} }); render() },
+    campo(nome) { const campo = encontrar(arvore, item => ['input', 'select'].includes(item.type) && item.props['aria-label'] === nome); assert.ok(campo, nome); return campo },
+    preencher(nome, value) { this.campo(nome).props.onChange({ target: { value: String(value) } }); render() },
+    async importar(nome, files) { await this.campo(nome).props.onChange({ target: { files } }); render() },
     campoRotulado(nome) { const label = encontrar(arvore, item => item.type === 'label' && texto(item).startsWith(nome)); assert.ok(label, nome); return encontrar(label, item => item.type === 'input' || item.type === 'select') },
   }
 }
@@ -78,6 +101,218 @@ function pedido(platesIniciais) {
     modo_calculo: 'Plates', plates_dimensionamento: 'Manual', materiais: [{ filamento_id: 1, peso_gasto_gramas: 20 }],
     insumos: [], plates: platesIniciais }
 }
+
+test('oito charms formam um único kit, sem multiplicar o preço ou os materiais', async () => {
+  const ui = montar({ ...pedido([]), modo_calculo: 'Tradicional' })
+  ui.campoRotulado('Vender como kit').props.onChange({ target: { checked: true } })
+  ui.render()
+  await ui.enviar()
+  assert.match(ui.texto(), /Informe o nome da peça 1/)
+  assert.equal(ui.gravacoes.length, 0)
+  const modelos = ['Flor', 'Estrela', 'Gato', 'Sol', 'Lua', 'Coração', 'Nuvem', 'Laço']
+  ui.campoRotulado('Modelo 1').props.onPaste({ preventDefault() {}, clipboardData: { getData: () => modelos.join(' \r\n') } })
+  ui.render()
+  for (let i = 1; i <= 8; i++) {
+    ui.campo('Preço do modelo ' + i).props.onChange({ target: { value: String(i) } })
+    ui.render()
+  }
+  assert.equal(ui.campoRotulado('Total das peças por kit').props.value, 36)
+  await ui.clicar('Adicionar peça')
+  ui.campo('Quantidade do modelo 9').props.onChange({ target: { value: '2' } })
+  ui.campo('Preço do modelo 9').props.onChange({ target: { value: '2.35' } })
+  ui.render()
+  assert.equal(ui.campoRotulado('Total das peças por kit').props.value, 40.70)
+  await ui.clicar('Remover modelo 9')
+  assert.match(ui.texto(), /8 peças por kit/)
+  assert.equal(ui.campoRotulado('Quantidade de kits').props.value, 1)
+  await ui.clicar('Preço fechado')
+  assert.equal(ui.campoRotulado('Preço fechado por kit').props.value, 40)
+  await ui.clicar('Preço por peça')
+  await ui.clicar('Cálculo por plates')
+  assert.equal(ui.campoRotulado('Peças físicas na plate cheia').props.value, 8)
+  await ui.enviar()
+  assert.equal(ui.gravacoes.length, 1)
+  const salvo = ui.gravacoes[0]
+  assert.deepEqual(Array.from(salvo.composicao_kit, item => item.nome), modelos)
+  assert.equal(salvo.quantidade, 1)
+  assert.equal(salvo.preco_unitario, 36)
+  assert.equal(salvo.tempo_impressao_horas, 2)
+  assert.equal(salvo.materials[0].peso_gasto_gramas, 20)
+  const copia = montar({ ...pedido(salvo.plates), composicao_kit: salvo.composicao_kit })
+  assert.equal(copia.campoRotulado('Modelo 8').props.value, 'Laço')
+  assert.equal(copia.campo('Preço do modelo 8').props.value, 8)
+  assert.equal(copia.campoRotulado('Total das peças por kit').props.value, 36)
+})
+
+test('impressão por modelo agrupa as cores e mantém os totais da mesa separados', async () => {
+  const inicial = { ...pedido([]), modo_calculo: 'Tradicional', composicao_kit: [
+    { nome: 'Sol', quantidade: 2, preco_unitario: 5 }, { nome: 'Lua', quantidade: 1, preco_unitario: 6 },
+  ] }
+  const ui = montar(inicial)
+  await ui.clicar('Por peça')
+  await ui.enviar()
+  assert.match(ui.texto(), /uma unidade de “Sol”/)
+  assert.equal(ui.gravacoes.length, 0)
+  ui.preencher('Minutos do modelo 1', 10)
+  ui.preencher('Filamento 1 do modelo 1', 1)
+  ui.preencher('Gramas 1 do modelo 1', 2)
+  await ui.clicar('Adicionar filamento do modelo 1')
+  ui.preencher('Filamento 2 do modelo 1', 2)
+  ui.preencher('Gramas 2 do modelo 1', 1)
+  ui.preencher('Minutos do modelo 2', 15)
+  ui.preencher('Filamento 1 do modelo 2', 1)
+  ui.preencher('Gramas 1 do modelo 2', 3.25)
+  assert.match(ui.texto(), /Custo por peça R\$ 0,79 · Lucro estimado R\$ 4,21/)
+  assert.match(ui.texto(), /0h 35min/)
+  assert.match(ui.texto(), /9,25 g/)
+  await ui.clicar('Todos juntos')
+  ui.preencher('Horas do pedido', 0)
+  ui.preencher('Minutos do pedido', 27)
+  assert.match(ui.texto(), /0h 27min/)
+  assert.match(ui.texto(), /20 g/)
+  await ui.clicar('Por peça')
+  assert.equal(ui.campo('Gramas 2 do modelo 1').props.value, 1)
+  ui.campoRotulado('Quantidade de kits').props.onChange({ target: { value: '2' } })
+  ui.render()
+  await ui.enviar()
+  const salvo = ui.gravacoes[0]
+  assert.equal(salvo.impressao_por_peca, true)
+  assert.equal(salvo.tempo_impressao_horas, 70 / 60)
+  assert.deepEqual(Array.from(salvo.materials, m => m.peso_gasto_gramas), [14.5, 4])
+  assert.deepEqual(Array.from(salvo.plates, p => p.repeticoes), [4, 2])
+  assert.equal(salvo.preco_unitario, 16)
+  const copia = montar({ ...inicial, ...salvo, materiais: salvo.materials })
+  assert.equal(copia.botao('Por peça').props['aria-pressed'], true)
+  assert.equal(copia.campo('Minutos do modelo 1').props.value, 10)
+  assert.equal(copia.campo('Gramas 1 do modelo 2').props.value, 3.25)
+  await copia.clicar('Todos juntos')
+  copia.preencher('Horas do pedido', 0)
+  copia.preencher('Minutos do pedido', 48)
+  await copia.enviar()
+  assert.equal(copia.gravacoes[0].tempo_impressao_horas, 48 / 60)
+  assert.equal(copia.gravacoes[0].impressao_por_peca, false)
+  assert.equal(copia.gravacoes[0].plates.length, 0)
+  assert.deepEqual(Array.from(copia.gravacoes[0].materials, m => m.peso_gasto_gramas), [14.5, 4])
+})
+
+async function arquivo3mf(nome, tempos, cor = '#FFFFFF', imagens = {}) {
+  const xml = tempos.map(tempo => `<plate><metadata key="prediction" value="${tempo}"/>
+    <filament type="PLA" color="${cor}" used_g="1.25"/>
+    <filament type="PLA" color="#000000" used_g="0.34"/></plate>`).join('')
+  const zip = new JSZip().file('Metadata/slice_info.config', '<config>' + xml + '</config>')
+  for (const [caminho, bytes] of Object.entries(imagens)) zip.file('Metadata/' + caminho, bytes)
+  return new File([await zip.generateAsync({ type: 'uint8array' })], nome + '.gcode.3mf')
+}
+
+test('miniaturas do kit acompanham o modelo, com prévia da placa, capa e importação só de imagem', async t => {
+  const cores = ['#ff0000', '#0000ff']
+  const exemplos = await Promise.all(cores.map(async background => {
+    const imagem = sharp({ create: { width: 32, height: 32, channels: 4, background } })
+    return { png: await imagem.png().toBuffer(), url: 'data:image/webp;base64,' + (await imagem.webp().toBuffer()).toString('base64') }
+  }))
+  // Substitui as APIs de imagem do navegador, mantendo a leitura dos ZIPs e a escolha da placa.
+  globalThis.createImageBitmap = async png => {
+    const bytes = Buffer.from(await png.arrayBuffer())
+    const exemplo = exemplos.find(item => bytes.equals(item.png))
+    if (!exemplo) throw new Error('PNG inválido')
+    return { width: 32, height: 32, url: exemplo.url, close() {} }
+  }
+  globalThis.document = { createElement() {
+    let url
+    return {
+      getContext: () => ({
+        drawImage(imagem) { url = imagem.url },
+        getImageData: () => ({ data: new Uint8Array(32 * 32 * 4).fill(255) }),
+      }),
+      toDataURL: () => url,
+    }
+  } }
+  t.after(() => { delete globalThis.createImageBitmap; delete globalThis.document })
+  const [vermelha, azul] = exemplos
+  const ui = montar({ ...pedido([]), modo_calculo: 'Tradicional' })
+  ui.campoRotulado('Vender como kit').props.onChange({ target: { checked: true } })
+  ui.render()
+  await ui.clicar('Por peça')
+  await ui.importar('Importar vários 3MF', [
+    await arquivo3mf('Flor', [600], '#FFFFFF', {
+      'plate_10.png': azul.png, 'plate_2_small.png': azul.png, 'plate_2.png': vermelha.png,
+    }),
+    await arquivo3mf('Lua', [900], '#FFFFFF', { 'plate_1.png': 'inválida', 'thumbnail.png': azul.png }),
+    await arquivo3mf('Sol', [1200], '#FFFFFF', { 'thumbnail.png': 'inválida' }),
+  ])
+  assert.ok(ui.botao('Ampliar imagem de Flor'))
+  assert.ok(ui.botao('Ampliar imagem de Lua'))
+  assert.ok(ui.campo('Importar apenas imagem do modelo 3'))
+  await ui.clicar('Remover modelo 2')
+  await ui.importar('Importar apenas imagem do modelo 2', [
+    await arquivo3mf('Imagem', [], '#FFFFFF', { 'plate_1_small.png': azul.png }),
+  ])
+  assert.ok(ui.botao('Ampliar imagem de Sol'))
+  assert.equal(ui.campo('Minutos do modelo 2').props.value, 20)
+  await ui.clicar('Preço fechado')
+  await ui.enviar()
+  assert.deepEqual(Array.from(ui.gravacoes[0].composicao_kit, item => item.miniatura), [vermelha.url, azul.url])
+})
+
+test('lê oito 3MF, permite trocar um arquivo e preserva preços e quantidades mesmo com falha', async () => {
+  const ui = montar({ ...pedido([]), modo_calculo: 'Tradicional' })
+  ui.campoRotulado('Vender como kit').props.onChange({ target: { checked: true } })
+  ui.render()
+  await ui.clicar('Por peça')
+  const arquivos = await Promise.all(Array.from({ length: 8 }, (_, i) => arquivo3mf('Charm_' + (i + 1), [315])))
+  const semFatiar = await arquivo3mf('projeto', [])
+  await ui.importar('Importar vários 3MF', [...arquivos, semFatiar])
+  assert.match(ui.texto(), /Fatie novamente/)
+  assert.match(ui.texto(), /8 peças por kit/)
+  for (let i = 1; i <= 8; i++) {
+    assert.equal(ui.campoRotulado('Modelo ' + i).props.value, 'Charm ' + i)
+    assert.equal(ui.campo('Minutos do modelo ' + i).props.value, 5)
+    assert.equal(ui.campo('Filamento 1 do modelo ' + i).props.value, '1')
+    assert.equal(ui.campo('Filamento 2 do modelo ' + i).props.value, '2')
+    ui.preencher('Preço do modelo ' + i, 5)
+  }
+  ui.preencher('Quantidade do modelo 3', 2)
+  await ui.importar('Importar 3MF do modelo 3', [await arquivo3mf('Outro_nome', [78, 78])])
+  assert.equal(ui.campo('Minutos do modelo 3').props.value, 3)
+  assert.equal(ui.campo('Gramas 1 do modelo 3').props.value, 2.5)
+  assert.equal(ui.campo('Gramas 2 do modelo 3').props.value, 0.68)
+  assert.equal(ui.campoRotulado('Modelo 3').props.value, 'Charm 3')
+  assert.equal(ui.campo('Preço do modelo 3').props.value, 5)
+  assert.equal(ui.campo('Quantidade do modelo 3').props.value, 2)
+  await ui.importar('Importar 3MF do modelo 3', [semFatiar])
+  assert.match(ui.texto(), /Fatie novamente/)
+  assert.equal(ui.campo('Gramas 1 do modelo 3').props.value, 2.5)
+  await ui.enviar()
+  const dados = ui.gravacoes[0]
+  assert.equal(dados.plates.length, 8)
+  assert.equal(dados.tempo_impressao_horas, 41 / 60)
+  assert.equal(dados.materials[0].peso_gasto_gramas, 13.75)
+  assert.equal(dados.preco_unitario, 45)
+  assert.doesNotMatch(JSON.stringify(dados), /\.3mf/)
+})
+
+test('3MF da mesa substitui totais uma única vez, exige resolver cores e não altera as vendas', async () => {
+  const ui = montar({ ...pedido([]), quantidade: 2, modo_calculo: 'Tradicional', composicao_kit: [
+    { nome: 'Flor', quantidade: 4, preco_unitario: 3 },
+  ] })
+  await ui.clicar('Por peça')
+  await ui.importar('Importar 3MF do modelo 1', [await arquivo3mf('Flor', [120], '#FF0000')])
+  assert.equal(ui.campo('Filamento 1 do modelo 1').props.value, '')
+  assert.match(ui.texto(), /Escolha o filamento/)
+  await ui.enviar()
+  assert.equal(ui.gravacoes.length, 0)
+  await ui.clicar('Todos juntos')
+  await ui.importar('Importar 3MF da mesa', [await arquivo3mf('Mesa', [1800, 2100])])
+  assert.equal(ui.campo('Horas do pedido').props.value, 1)
+  assert.equal(ui.campo('Minutos do pedido').props.value, 5)
+  await ui.enviar()
+  const dados = ui.gravacoes[0]
+  assert.equal(dados.tempo_impressao_horas, 65 / 60)
+  assert.deepEqual(Array.from(dados.materials, m => m.peso_gasto_gramas), [2.5, 0.68])
+  assert.equal(dados.quantidade, 2)
+  assert.equal(dados.preco_unitario, 12)
+  assert.equal(dados.plates.length, 0)
+})
 
 test('formulário vazio alterna plates e tradicional sem exigir preenchimento nem confirmar revisão', async () => {
   const ui = montar()

@@ -6,6 +6,7 @@ import vm from 'node:vm'
 import test from 'node:test'
 import ts from 'typescript'
 import Database from 'better-sqlite3'
+import sharp from 'sharp'
 import { applyMigrations } from '../lib/migrations.mjs'
 
 const require = createRequire(import.meta.url)
@@ -42,7 +43,7 @@ function carregarActions(db, sessao) {
       '@/lib/bambu-monitor': {},
       '@/lib/readiness': {},
     }
-    vm.runInNewContext(codigo, {
+    const contexto = {
       exports, Error, console: { ...console, error() {} }, Buffer, URL, File, FormData,
       process, crypto, setTimeout, clearTimeout,
       fetch() { throw new Error('Integração externa não deve ser chamada neste teste') },
@@ -54,7 +55,13 @@ function carregarActions(db, sessao) {
         }
         return require(nome)
       },
-    }, { filename: relativo })
+    }
+    // O pdf-lib verifica objetos de desenho com instanceof no contexto do Node.
+    if (relativo.startsWith('app/api/')) {
+      vm.compileFunction(codigo, ['exports', 'require'], { filename: relativo })(exports, contexto.require)
+    } else {
+      vm.runInNewContext(codigo, contexto, { filename: relativo })
+    }
     return exports
   }
   return { carregar, autenticacoes: () => autenticacoes }
@@ -134,6 +141,112 @@ function base(t) {
   const operador = carregarActions(db, { tenantId: 2, usuarioId: 11, perfil: 'operador' })
   return { db, admin, operador }
 }
+
+test('kit de charms mantém uma venda e a lista no detalhe, na cópia, no portal e nos PDFs', async t => {
+  const { db, operador } = base(t)
+  const pedidos = operador.carregar('app/actions/pedidos.ts')
+  const modelos = ['Flor', 'Estrela', 'Gato', 'Sol', 'Lua', 'Coração', 'Nuvem', 'Laço']
+  const itens = modelos.map((nome, i) => ({ nome, quantidade: 1, preco_unitario: 4.10 + i }))
+  const webp = await sharp({ create: { width: 90, height: 70, channels: 4, background: '#58a4ff' } }).webp().toBuffer()
+  const miniatura = 'data:image/webp;base64,' + webp.toString('base64')
+  const comImagens = itens.map((item, i) => i === 2 ? { ...item, miniatura } : item)
+  const dados = {
+    nome_da_peca: 'Kit de charms para Crocs', cliente_id: 2, quantidade: 1,
+    composicao_kit: comImagens, preco_unitario: 999,
+    tempo_impressao_horas: 1.5, tipo_pedido: 'B2C personalizado (1-3)',
+    materials: [{ filamento_id: 2, peso_gasto_gramas: 18 }], insumos: [],
+    custo_embalagem: 0, desconto: 2.30, frete_cobrado: 5, frete_pago: 0,
+    materiais_avulsos_por_unidade: 0, horas_trabalho_ativo: 0, setup_projeto: 0, margem_perdas: 0,
+  }
+  const criado = await pedidos.criarPedido(dados)
+  assert.equal(criado.success, true, criado.message)
+  assert.equal(criado.valorTotal, 63.50)
+  const id = criado.pedidoId
+  const copia = await pedidos.getPedidoParaDuplicar(id)
+  assert.equal(copia.quantidade, 1)
+  assert.equal(copia.preco_unitario_original, 60.80)
+  assert.deepEqual(structuredClone(copia.composicao_kit), comImagens)
+  assert.deepEqual(db.prepare('SELECT tenant_id, ordem, webp FROM pedido_miniaturas_kit WHERE pedido_id = ?').get(id),
+    { tenant_id: 2, ordem: 3, webp })
+  assert.equal(copia.materiais[0].peso_gasto_gramas, 18)
+  const portal = operador.carregar('app/actions/portal.ts')
+  const link = await portal.gerarLinkPortal(id)
+  const consultar = () => portal.getOrcamentoPortal(link.caminho.split('/').at(-1))
+  assert.deepEqual(structuredClone((await consultar()).composicao_kit), itens)
+  assert.equal((await consultar()).valor_total_cobrado, 63.50)
+  const editar = composicao_kit => pedidos.atualizarOrcamento(id, { ...dados, composicao_kit })
+  for (const invalido of [[], ['Sol'], Array(101).fill(itens[0]), [{ ...itens[0], nome: ' ' }],
+    [{ ...itens[0], miniatura: 'data:image/webp;base64,AAAA' }], [{ ...itens[0], miniatura: 'https://example.com/preview' }],
+    [{ ...itens[0], quantidade: 0 }], [{ ...itens[0], preco_unitario: -1 }],
+    [{ ...itens[0], preco_unitario: 1.999 }], [itens[0], { ...itens[1], preco_unitario: null }]]) {
+    assert.equal((await editar(invalido)).success, false)
+  }
+  assert.deepEqual(structuredClone((await consultar()).composicao_kit), itens)
+  const gerarPdfs = async paginasMinimas => {
+    const { PDFDocument } = require('pdf-lib')
+    for (const rota of ['orcamentos/[id]/pdf', 'pedidos/[id]/ordem-producao']) {
+      const { GET } = operador.carregar('app/api/' + rota + '/route.ts')
+      const resposta = await GET(null, { params: Promise.resolve({ id: String(id) }) })
+      assert.equal(resposta.status, 200)
+      const pdf = await PDFDocument.load(await resposta.arrayBuffer())
+      assert.ok(pdf.getPageCount() >= paginasMinimas)
+    }
+  }
+  await gerarPdfs(1)
+  const separado = {
+    ...dados, modo_calculo: 'Plates', plates_dimensionamento: 'Manual', impressao_por_peca: true,
+    plates: itens.map((_, i) => ({
+      nome: 'ignorado', repeticoes: 99, quantidade_pecas: 99, tempo_execucao_minutos: 4 + i,
+      filamentos: [{ filamento_id: 2, gramas_por_execucao: 1.25 }],
+    })),
+  }
+  assert.equal((await pedidos.atualizarOrcamento(id, separado)).success, true)
+  const detalhe = await operador.carregar('app/actions/operacao.ts').getPedidoDetalhes(id)
+  assert.equal(detalhe.impressao_por_peca, 1)
+  assert.deepEqual(structuredClone(detalhe.composicao_kit), comImagens)
+  assert.equal(detalhe.tempo_impressao_horas, 1)
+  assert.equal(detalhe.materiais.length, 1)
+  assert.equal(detalhe.materiais[0].peso_gasto_gramas, 10)
+  assert.equal(detalhe.valor_total_cobrado, 63.50)
+  assert.deepEqual(Array.from(detalhe.plates, p => p.nome), modelos)
+  assert.deepEqual(structuredClone((await consultar()).composicao_kit), itens)
+  assert.equal('plates' in (await consultar()), false)
+  await gerarPdfs(1)
+  const alterarFicha = plates => pedidos.atualizarOrcamento(id, { ...separado, plates })
+  assert.equal((await alterarFicha(separado.plates.slice(1))).success, false)
+  assert.equal((await alterarFicha(separado.plates.map(p => ({ ...p, tempo_execucao_minutos: 0 })))).success, false)
+  assert.equal((await alterarFicha(separado.plates.map(p => ({
+    ...p, filamentos: [{ filamento_id: 1, gramas_por_execucao: 1 }],
+  })))).success, false)
+  const reaberto = await pedidos.getPedidoParaDuplicar(id)
+  assert.equal(reaberto.impressao_por_peca, 1)
+  assert.equal(reaberto.plates[7].tempo_execucao_minutos, 11)
+  assert.equal(reaberto.plates[7].filamentos[0].gramas_por_execucao, 1.25)
+  assert.equal((await pedidos.atualizarOrcamento(id, dados)).success, true)
+  const junto = await pedidos.getPedidoParaDuplicar(id)
+  assert.equal(junto.impressao_por_peca, 0)
+  assert.equal(junto.tempo_impressao_horas, 1.5)
+  assert.equal(junto.materiais[0].peso_gasto_gramas, 18)
+  assert.equal(junto.plates.length, 0)
+  assert.equal(db.prepare('SELECT estoque_gramas FROM filamentos WHERE id=2').pluck().get(), 500)
+  const extensa = Array.from({ length: 100 }, (_, i) => ({ nome: 'Charm ' + i, quantidade: 1, preco_unitario: null }))
+  assert.equal((await editar(extensa)).success, true)
+  assert.deepEqual(structuredClone((await consultar()).composicao_kit), extensa)
+  assert.equal((await consultar()).preco_unitario, 999)
+  await gerarPdfs(2)
+  assert.equal((await editar(null)).success, true)
+  assert.equal((await pedidos.getPedidoParaDuplicar(id)).composicao_kit, null)
+  assert.equal(db.prepare('SELECT count(*) n FROM pedidos WHERE nome_da_peca = ?').get(dados.nome_da_peca).n, 1)
+  const doisKits = await pedidos.criarPedido({ ...separado, quantidade: 2 })
+  assert.equal(doisKits.success, true, doisKits.message)
+  const duplicado = await pedidos.getPedidoParaDuplicar(doisKits.pedidoId)
+  assert.equal(duplicado.impressao_por_peca, 1)
+  assert.deepEqual(structuredClone(duplicado.composicao_kit), comImagens)
+  assert.equal(db.prepare('SELECT count(*) FROM pedido_miniaturas_kit WHERE pedido_id = ?').pluck().get(id), 0)
+  assert.equal(duplicado.tempo_impressao_horas, 2)
+  assert.equal(duplicado.materiais[0].peso_gasto_gramas, 20)
+  assert.ok(duplicado.plates.every(p => p.repeticoes === 2))
+})
 
 test('conferência adiciona apenas rolos novos, corrige custo sem mexer no saldo e reverte lote inválido', async t => {
   const { db, operador } = base(t)

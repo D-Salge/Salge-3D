@@ -1,5 +1,6 @@
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
+import { PageSizes, PDFDocument, StandardFonts, rgb } from 'pdf-lib'
 import { getPedidoDetalhes } from '@/app/actions/operacao'
+import { linhasKitPdf } from '@/lib/kit-pdf'
 
 export const runtime = 'nodejs'
 
@@ -22,7 +23,7 @@ export async function GET(_request: Request, context: RouteContext<'/api/orcamen
   if (!pedido) return Response.json({ error: 'Orçamento não encontrado.' }, { status: 404 })
 
   const document = await PDFDocument.create()
-  const page = document.addPage([595.28, 841.89])
+  let page = document.addPage(PageSizes.A4)
   const regular = await document.embedFont(StandardFonts.Helvetica)
   const bold = await document.embedFont(StandardFonts.HelveticaBold)
   const dark = rgb(0.08, 0.09, 0.1)
@@ -53,13 +54,33 @@ export async function GET(_request: Request, context: RouteContext<'/api/orcamen
   }
   y -= 14
 
+  if (pedido.composicao_kit) {
+    const novaPagina = () => {
+      page = document.addPage(PageSizes.A4)
+      page.drawText(`SALGE 3D  ·  ${pedido.numero_orcamento}`, { x: 46, y: 790, size: 11, font: bold, color: accent })
+      y = 755
+    }
+    const total = pedido.composicao_kit.reduce((soma, item) => soma + item.quantidade, 0)
+    const titulo = `Composição de cada kit · ${total} peças`
+    page.drawText(titulo, { x: 46, y, size: 13, font: bold, color: dark })
+    y -= 22
+    for (const { texto, valor } of linhasKitPdf(pedido.composicao_kit, regular, true)) {
+      if (y < 112) novaPagina()
+      page.drawText(texto, { x: 54, y, size: 9, font: regular, color: dark })
+      if (valor) page.drawText(valor, { x: 549 - regular.widthOfTextAtSize(valor, 9), y, size: 9, font: regular, color: dark })
+      y -= 15
+    }
+    y -= 16
+    if (y < 310) novaPagina()
+  }
+
   page.drawText('Resumo comercial', { x: 46, y, size: 13, font: bold, color: dark })
   y -= 26
-  linha('Quantidade', `${pedido.quantidade.toLocaleString('pt-BR')} unidade(s)`)
+  linha('Quantidade', `${pedido.quantidade.toLocaleString('pt-BR')} ${pedido.composicao_kit ? (pedido.quantidade === 1 ? 'kit' : 'kits') : 'unidade(s)'}`)
   const valorUnitario = pedido.preco_unitario ?? (
     pedido.quantidade > 0 ? (pedido.valor_total_cobrado - pedido.frete_cobrado + pedido.desconto) / pedido.quantidade : 0
   )
-  linha('Valor por unidade', moeda(valorUnitario))
+  linha(pedido.composicao_kit ? 'Valor por kit' : 'Valor por unidade', moeda(valorUnitario))
   if (pedido.desconto > 0) linha('Desconto', `- ${moeda(pedido.desconto)}`)
   if (pedido.frete_cobrado > 0) linha('Frete', moeda(pedido.frete_cobrado))
   if (pedido.descricao) {
