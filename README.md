@@ -49,7 +49,11 @@ Para usar **Preencher com IA**, o servidor do ERP precisa do Ollama em `127.0.0.
 
 ## Vários modelos no mesmo pedido
 
-Em **Novo orçamento**, marque **Vender como kit** e deixe **Quantidade de kits** em 1 para uma única encomenda. Em **Preço por peça**, digite o primeiro modelo e use **Adicionar peça** para os demais. Também é possível colar uma lista de nomes no primeiro campo, um por linha. Informe a quantidade e o preço unitário de cada modelo. O ERP soma os subtotais e aplica desconto e frete uma vez ao pedido. Para combinar um único valor sem mostrar preços individuais, selecione **Preço fechado**.
+Em **Novo orçamento**, marque **Vender como kit** e deixe **Quantidade de kits** em 1 para uma única encomenda. Em **Preço por peça**, digite o primeiro modelo e use **Adicionar peça** para os demais. Também é possível colar uma lista de nomes no primeiro campo, um por linha. O ERP soma os subtotais e aplica desconto e frete uma vez ao pedido. Para combinar um único valor sem mostrar preços individuais, selecione **Preço fechado**.
+
+Com **Preço por peça** e impressão **Por peça**, o ERP sugere o valor de cada modelo conforme o tempo de máquina, a energia, os filamentos, as perdas e a parcela dos custos comuns. A sugestão do kit já inclui o fator de venda, as taxas e o mínimo B2B quando aplicável. O ERP distribui os centavos entre os modelos. Quando há várias unidades iguais, o arredondamento unitário pode elevar um pouco a soma.
+
+Digite um preço para fixá-lo só naquela linha. Apague o valor ou clique em **Usar automático** para recalcular. O orçamento guarda os valores aplicados ao salvar. Ao reabrir ou duplicar, os preços ficam fixos até você escolher recalculá-los. Nos modos de impressão conjunta ou por placas, informe os preços individuais ou use **Preço fechado** para calcular o conjunto.
 
 Para oito charms diferentes, use oito linhas de uma peça cada. Em **Tempo e filamentos**, escolha como vai imprimir a encomenda.
 

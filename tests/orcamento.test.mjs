@@ -10,10 +10,26 @@ import {
   calcularValorVenda,
   obterFatorPedido,
   normalizarChaveTexto,
+  sugerirPrecosKit,
 } from '../lib/orcamento.mjs'
 
 test('arredonda valores monetários em centavos', () => {
   assert.equal(arredondarMoeda(10.005), 10.01)
+})
+
+test('sugestões distribuem centavos e respeitam o preço mínimo do kit uma única vez', () => {
+  const itens = [{ custo: 1, quantidade: 1 }, { custo: 2, quantidade: 1 }]
+  assert.deepEqual(sugerirPrecosKit(itens, 80, 1.8), [26.67, 53.33])
+  assert.deepEqual(sugerirPrecosKit([{ custo: 1, quantidade: 3 }], 10, 2), [3.34])
+  const oito = Array.from({ length: 8 }, () => ({ custo: 4, quantidade: 1 }))
+  const precos = sugerirPrecosKit(oito, 66.68, 2)
+  assert.equal(precos.reduce((total, valor) => total + Math.round(valor * 100), 0), 6668)
+})
+
+test('prévia parcial considera a taxa e aguarda as fichas das peças restantes', () => {
+  assert.deepEqual(sugerirPrecosKit([
+    { custo: 4.50, quantidade: 1 }, { custo: null, quantidade: 1 },
+  ], null, 2 / (1 - 0.1)), [10, null])
 })
 
 test('calcula material, máquina, taxa e total', () => {

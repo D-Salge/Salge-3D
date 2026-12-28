@@ -16,6 +16,7 @@ import {
   calcularPrecoPlanilha,
   calcularValorVenda,
   calcularKit,
+  sugerirPrecosKit,
   normalizarChaveTexto,
   TIPOS_PEDIDO,
 } from '@/lib/orcamento.mjs'
@@ -175,11 +176,7 @@ export function OrcamentoPage({
     })) ?? [{ id: 'kit-0', nome: '', quantidade: 1, preco: '', ficha: fichaInicial('kit-0') }],
   )
   const precoPorPeca = vendaKit && porPeca
-  const composicaoKit = useMemo(() => vendaKit ? linhasKit.map(linha => ({
-    nome: linha.nome, quantidade: Number(linha.quantidade), preco_unitario: porPeca ? Number(linha.preco) : null,
-    miniatura: linha.miniatura,
-  })) : null, [vendaKit, linhasKit, porPeca])
-  const kit = calcularKit(composicaoKit)
+  const [precoEmEdicao, setPrecoEmEdicao] = useState<string | null>(null)
   function alterarLinhaKit(id: string, valores: Partial<LinhaKit>) {
     setLinhasKit(atuais => atuais.map(item => item.id === id ? { ...item, ...valores } : item))
   }
@@ -492,11 +489,12 @@ export function OrcamentoPage({
       })),
     }))
     try {
-      return agruparImpressaoPorPeca(composicaoKit, quantidade, fichasKit)
+      const modelos = linhasKit.map(linha => ({ nome: linha.nome, quantidade: Number(linha.quantidade) }))
+      return agruparImpressaoPorPeca(modelos, quantidade, fichasKit)
     } catch {
       return null
     }
-  }, [porModelo, linhasKit, composicaoKit, quantidade])
+  }, [porModelo, linhasKit, quantidade])
   const agregacaoPlates = useMemo(() => {
     if (modoCalculo !== MODO_CALCULO_PLATES) return null
     try {
@@ -616,6 +614,34 @@ export function OrcamentoPage({
   // O preço comercial informado prevalece sobre a sugestão da planilha.
   const desc = Number(desconto) || 0
   const freteC = Number(freteCobrado) || 0
+  const unidadesKit = linhasKit.reduce((soma, linha) => soma + (Number(linha.quantidade) || 0), 0)
+  const unidadesPedido = quantidade * unidadesKit
+  const custosComuns = custoInsumos + calculo.materiaisAvulsos + calculo.maoObraAtiva +
+    calculo.custoEmbalagem + calculo.fretePago + calculo.setupProjeto
+  function custoPeca({ ficha }: LinhaKit) {
+    if (!ficha.minutos || unidadesPedido <= 0) return null
+    let custoMaterial = 0
+    for (const cor of ficha.cores) {
+      const f = filamentos.find(item => item.id === Number(cor.filamento))
+      if (!f || !cor.gramas || cor.gramas <= 0) return null
+      custoMaterial += cor.gramas * f.preco_rolo / f.peso_rolo_gramas
+    }
+    return custoMaterial * (1 + margemPerdas) + custosComuns / unidadesPedido +
+      ficha.minutos / 60 * (custoHoraAplicado + potenciaAplicada * tarifaEnergia / 1000)
+  }
+  const custosPecas = porModelo ? linhasKit.map(linha => ({
+    custo: custoPeca(linha), quantidade: Number(linha.quantidade),
+  })) : []
+  const sugestoes = porModelo && precoPorPeca ? sugerirPrecosKit(
+    custosPecas, producaoKit ? calculo.precoUnitarioArredondado : null, calculo.fatorAplicado / (1 - taxaVenda),
+  ) : []
+  // Só o preço digitado fica no formulário. A sugestão acompanha os custos até salvar.
+  const composicaoKit = vendaKit ? linhasKit.map((linha, indice) => ({
+    nome: linha.nome, quantidade: Number(linha.quantidade), miniatura: linha.miniatura,
+    preco_unitario: porPeca ? (linha.preco === '' ? sugestoes[indice] ?? 0 : linha.preco) : null,
+  })) : null
+  const kit = calcularKit(composicaoKit)
+  const precoPendente = precoPorPeca && porModelo && (!producaoKit || !!kit.erro)
   const referenciaPreco = precoPorPeca ? undefined : referenciasPrecos.find((item) => (
     item.cliente_id === Number(clienteId) &&
     normalizarChaveTexto(item.nome_da_peca) === normalizarChaveTexto(nomeDaPeca)
@@ -643,25 +669,14 @@ export function OrcamentoPage({
   const valorSinal = calcularValorSinal(valorFinal, sinalPercentual)
   const saldoAposSinal = arredondarMoeda(valorFinal - valorSinal)
 
-  function resultadoPeca(linha: LinhaKit) {
-    const { ficha } = linha
-    if (!ficha.minutos || !kit.quantidade) return null
-    let custoMaterial = 0
-    for (const cor of ficha.cores) {
-      const f = filamentos.find(item => item.id === Number(cor.filamento))
-      if (!f || !cor.gramas || cor.gramas <= 0) return null
-      custoMaterial += cor.gramas * f.preco_rolo / f.peso_rolo_gramas
-    }
-    const tempo = ficha.minutos / 60
-    const unidades = quantidade * kit.quantidade
-    const comuns = custoInsumos + calculo.materiaisAvulsos + calculo.maoObraAtiva +
-      calculo.custoEmbalagem + calculo.fretePago + calculo.setupProjeto
-    const custo = custoMaterial * (1 + margemPerdas) +
-      tempo * (custoHoraAplicado + potenciaAplicada * tarifaEnergia / 1000) + comuns / unidades
-    const receita = Number(linha.preco) + (freteC - desc) / unidades
+  function resultadoPeca(indice: number) {
+    const custo = custosPecas[indice]?.custo
+    if (custo == null) return null
+    const preco = composicaoKit?.[indice].preco_unitario ?? 0
+    const receita = preco + (freteC - desc) / unidadesPedido
     return {
       custo: fmt(arredondarMoeda(custo)),
-      lucro: precoPorPeca && Number(linha.preco) > 0 ? fmt(arredondarMoeda(receita * (1 - taxaVenda) - custo)) : null,
+      lucro: preco > 0 ? fmt(arredondarMoeda(receita * (1 - taxaVenda) - custo)) : null,
     }
   }
 
@@ -671,16 +686,16 @@ export function OrcamentoPage({
     if (leitura.progresso) return
     setErrorMsg('')
 
-    if (kit.erro) {
-      setErrorMsg(kit.erro)
-      return
-    }
     if (porModelo && !producaoKit) {
       const incompleta = linhasKit.find(linha => !linha.ficha.minutos ||
         linha.ficha.cores.some(cor => !cor.filamento || Number(cor.gramas) <= 0))
-      setErrorMsg(incompleta
+      setErrorMsg(incompleta?.nome.trim() && incompleta.quantidade
         ? `Informe o tempo, o filamento e os gramas de uma unidade de “${incompleta.nome}”.`
-        : 'Revise as quantidades, os tempos e os filamentos dos modelos.')
+        : kit.erro ?? 'Revise as quantidades, os tempos e os filamentos dos modelos.')
+      return
+    }
+    if (kit.erro) {
+      setErrorMsg(kit.erro)
       return
     }
     if (juntos && (!th || !materiais.length || materiais.some(m => !m.filamentoId || Number(m.pesoGasto) <= 0))) {
@@ -1094,12 +1109,17 @@ export function OrcamentoPage({
                     </div>
                   )}
                   <p className="text-xs leading-5 text-muted-foreground">
-                    Para um único conjunto, use 1 kit. Digite os modelos ou cole uma lista, um nome por linha. {porPeca
+                    Digite os modelos ou cole uma lista, um nome por linha. {porPeca
                       ? "Os preços aparecem no PDF e no portal do cliente."
                       : "Informe o preço do kit em Valores e entrega."}
+                    {porPeca && porModelo && ' O preço é calculado com o tempo e os filamentos de cada peça. Digite outro valor para fixá-lo ou apague para voltar ao automático.'}
+                    {porPeca && !porModelo && ' Informe o preço de cada modelo ou use Preço fechado para calcular o kit inteiro.'}
                   </p>
                   {linhasKit.map((linha, indice) => {
-                    const resultado = porModelo ? resultadoPeca(linha) : null
+                    const resultado = porModelo ? resultadoPeca(indice) : null
+                    const sugestao = sugestoes[indice]
+                    const preco = composicaoKit?.[indice].preco_unitario
+                    const automatico = linha.preco === '' && !!sugestao
                     return (
                     <div key={linha.id} className="flex flex-wrap items-end gap-2 border-b border-border pb-3">
                       <div className="flex min-w-0 basis-full items-end gap-3 sm:flex-[1_1_13rem]">
@@ -1147,15 +1167,29 @@ export function OrcamentoPage({
                           className="h-10 rounded-lg border border-border bg-background px-2 text-sm text-foreground" />
                       </label>
                       {porPeca && <>
-                        <label className="flex w-24 flex-col gap-1 text-xs text-muted-foreground">
-                          R$ por peça
-                          <input required type="number" min="0.01" step="0.01" inputMode="decimal" placeholder="0,00"
-                            aria-label={`Preço do modelo ${indice + 1}`} value={linha.preco}
+                        <label className="flex w-32 flex-col gap-1 text-xs text-muted-foreground">
+                          <span className="flex justify-between">R$ por peça
+                            {automatico && <span className="text-success">Auto</span>}
+                            {porModelo && linha.preco !== '' && <span>Manual</span>}
+                          </span>
+                          <input required={!porModelo} type="number" min="0.01" step="0.01" inputMode="decimal"
+                            placeholder={sugestao ? sugestao.toFixed(2).replace('.', ',') : '0,00'}
+                            aria-label={`Preço do modelo ${indice + 1}`}
+                            value={automatico && precoEmEdicao !== linha.id ? sugestao : linha.preco}
+                            onFocus={() => setPrecoEmEdicao(linha.id)}
+                            onBlur={() => setPrecoEmEdicao(null)}
                             onChange={e => alterarLinhaKit(linha.id, { preco: e.target.value === '' ? '' : Number(e.target.value) })}
                             className="h-10 rounded-lg border border-border bg-background px-2 text-sm text-foreground" />
                         </label>
+                        {linha.preco !== '' && !!sugestao && (
+                          <button type="button" aria-label={`Voltar ao preço automático do modelo ${indice + 1}`}
+                            className="py-3 text-xs font-medium text-accent hover:underline"
+                            onClick={() => alterarLinhaKit(linha.id, { preco: '' })}>
+                            Usar automático · {fmt(sugestao)}
+                          </button>
+                        )}
                         <span className="ml-auto py-3 text-right text-xs tabular-nums sm:min-w-16">
-                          {linha.preco && linha.quantidade ? fmt(linha.preco * linha.quantidade) : '—'}
+                          {preco && linha.quantidade ? fmt(arredondarMoeda(preco * linha.quantidade)) : '—'}
                         </span>
                       </>}
                       <button type="button" aria-label={`Remover modelo ${indice + 1}`} disabled={linhasKit.length === 1}
@@ -1180,7 +1214,7 @@ export function OrcamentoPage({
                     </button>
                     <span className="text-xs font-medium text-accent" aria-live="polite">
                       {kit.quantidade} {kit.quantidade === 1 ? "peça" : "peças"} por kit
-                      {porPeca && ` · ${fmt(kit.preco ?? 0)}`}
+                      {porPeca && (precoPendente ? ' · Preço pendente' : ` · ${fmt(kit.preco ?? 0)}`)}
                     </span>
                   </div>
                 </div>
@@ -2139,9 +2173,9 @@ export function OrcamentoPage({
                 type="number"
                 min="0.01"
                 step="0.01"
-                placeholder={`Automático: ${fmt(precoAutomatico)}`}
+                placeholder={precoPendente ? 'Aguardando dados das peças' : `Automático: ${fmt(precoAutomatico)}`}
                 readOnly={precoPorPeca}
-                value={precoPorPeca ? kit.preco ?? 0 : precoUnitarioVenda}
+                value={precoPendente ? '' : precoPorPeca ? kit.preco ?? 0 : precoUnitarioVenda}
                 onChange={(e) =>
                   setPrecoUnitarioVenda(
                     e.target.value === "" ? "" : Number(e.target.value),
@@ -2150,7 +2184,7 @@ export function OrcamentoPage({
                 className="h-11 rounded-lg border border-accent/30 bg-accent/[0.05] px-3 text-sm text-foreground focus:border-accent outline-none"
               />
               <span className="text-[10px] text-muted-foreground">
-                {precoPorPeca ? "Altere os preços na lista de peças do pedido." : vendaKit
+                {precoPorPeca ? "Soma dos preços e quantidades dos modelos. Edite cada preço na lista de peças." : vendaKit
                   ? "Informe o preço do conjunto completo. Em branco, o ERP calcula o preço por kit."
                   : "Editável. Vazio usa o maior valor entre a sugestão e o histórico deste cliente."}
               </span>
@@ -2306,13 +2340,15 @@ export function OrcamentoPage({
             Total para o cliente
           </span>
           <div className="mt-1 text-3xl font-bold tracking-tight text-accent">
-            {fmt(valorFinal)}
+            {precoPendente ? 'Pendente' : fmt(valorFinal)}
           </div>
-          <p
-            className={`mt-2 text-xs ${lucroEstimado >= 0 ? "text-success" : "text-destructive"}`}
-          >
-            Lucro estimado: {fmt(lucroEstimado)}
-          </p>
+          {precoPendente ? (
+            <p className="mt-2 text-xs text-muted-foreground">Complete os dados de cada peça para calcular o total e o lucro.</p>
+          ) : (
+            <p className={`mt-2 text-xs ${lucroEstimado >= 0 ? "text-success" : "text-destructive"}`}>
+              Lucro estimado: {fmt(lucroEstimado)}
+            </p>
+          )}
         </div>
 
         {(porModelo || juntos) && (
@@ -2429,7 +2465,7 @@ export function OrcamentoPage({
           </div>
         )}
 
-        <div className="space-y-3 text-sm">
+        <div className="space-y-3 text-sm" hidden={precoPendente}>
           <div className="flex justify-between text-secondary-foreground">
             <span>Filamentos</span>
             <span className="font-mono text-secondary-foreground">
