@@ -307,8 +307,8 @@ test('oito projetos sem fatiamento entram no kit e aceitam os dados da mesa sem 
   assert.equal(ui.gravacoes[0].materials[0].peso_gasto_gramas, 1.25)
 })
 
-test('miniaturas do kit acompanham o modelo, com prévia da placa, capa e importação só de imagem', async t => {
-  const cores = ['#ff0000', '#0000ff']
+async function simularImagens(t) {
+  const cores = ['#ff0000', '#0000ff', '#00ff00']
   const exemplos = await Promise.all(cores.map(async background => {
     const imagem = sharp({ create: { width: 32, height: 32, channels: 4, background } })
     return { png: await imagem.png().toBuffer(), url: 'data:image/webp;base64,' + (await imagem.webp().toBuffer()).toString('base64') }
@@ -331,7 +331,77 @@ test('miniaturas do kit acompanham o modelo, com prévia da placa, capa e import
     }
   } }
   t.after(() => { delete globalThis.createImageBitmap; delete globalThis.document })
-  const [vermelha, azul] = exemplos
+  return exemplos
+}
+
+test('3MF com três placas gera linhas independentes por índice, preservando o total e as prévias', async t => {
+  const imagens = await simularImagens(t)
+  const zip = new JSZip()
+  const dados = [[1, 1478, 6.06, 2.8], [2, 2321, 11.12, 3.39], [3, 18898, 147.58, 0]]
+  const xml = dados.reverse().map(([numero, tempo, preto, branco]) => {
+    zip.file(`Metadata/plate_${numero}.png`, numero === 2 ? 'inválida' : imagens[numero - 1].png)
+    zip.file(`Metadata/plate_${numero}_small.png`, imagens[1].png)
+    return `<plate><metadata key="index" value="${numero}"/><metadata key="prediction" value="${tempo}"/>
+      <filament type="PLA" color="#000000" used_g="${preto}"/>
+      <filament type="PLA" color="#FFFFFF" used_g="${branco}"/></plate>`
+  }).join('')
+  zip.file('Metadata/slice_info.config', '<config>' + xml + '</config>')
+  const arquivo = new File([await zip.generateAsync({ type: 'uint8array' })], 'Conjunto.gcode.3mf')
+  const ui = montar({ ...pedido([]), modo_calculo: 'Tradicional' })
+  ui.campoRotulado('Vender como kit').props.onChange({ target: { checked: true } })
+  ui.render()
+  await ui.clicar('Por peça')
+  const separar = checked => {
+    ui.campoRotulado('Uma linha por placa').props.onChange({ target: { checked } })
+    ui.render()
+  }
+  assert.equal(ui.campoRotulado('Uma linha por placa').props.checked, true)
+  separar(false)
+  await ui.importar('Importar vários 3MF', [arquivo])
+  assert.equal(ui.campo('Gramas 1 do modelo 1').props.value, 164.76)
+  separar(true)
+  ui.confirmar(false)
+  await ui.importar('Importar vários 3MF', [arquivo])
+  assert.equal(ui.campoRotulado('Modelo 1').props.value, 'Conjunto')
+  ui.confirmar(true)
+  await ui.importar('Importar vários 3MF', [arquivo])
+  assert.match(ui.texto(), /Arquivos importados: 1 de 1. Modelos: 3. Com prévia: 3/)
+  assert.match(ui.texto(), /0h 24min 38s no fatiador/)
+  assert.match(ui.texto(), /0h 38min 41s no fatiador/)
+  assert.match(ui.texto(), /5h 14min 58s no fatiador/)
+  for (const i of [1, 2, 3]) {
+    assert.ok(ui.botao('Ampliar imagem de Conjunto · Placa ' + i))
+    assert.equal(ui.campo('Quantidade do modelo ' + i).props.value, 1)
+  }
+  await ui.importar('Importar vários 3MF', [arquivo])
+  assert.match(ui.texto(), /Já existe um modelo/)
+  await ui.clicar('Remover imagem do modelo 3')
+  await ui.importar('Importar apenas imagem do modelo 3', [arquivo])
+  await ui.importar('Importar 3MF do modelo 2', [arquivo])
+  assert.equal(ui.campo('Gramas 1 do modelo 2').props.value, 11.12)
+  await ui.enviar()
+  const salvo = structuredClone(ui.gravacoes[0])
+  assert.deepEqual(salvo.composicao_kit.map(p => p.miniatura), imagens.map(p => p.url))
+  assert.deepEqual(salvo.plates.map(p => p.tempo_execucao_minutos), [24, 39, 315])
+  assert.deepEqual(salvo.plates.map(p => p.filamentos.map(c => c.gramas_por_execucao)), [[6.06, 2.8], [11.12, 3.39], [147.58]])
+  assert.equal(salvo.tempo_impressao_horas, 378 / 60)
+  assert.deepEqual(salvo.materials.map(m => Math.round(m.peso_gasto_gramas * 1000)), [164760, 6190])
+})
+
+test('um conflito na última placa não inclui as anteriores nem altera o modelo preenchido', async () => {
+  const ui = montar({ ...pedido([]), modo_calculo: 'Tradicional', composicao_kit: [
+    { nome: 'Conjunto · Placa 2', quantidade: 2, preco_unitario: 10 },
+  ] })
+  await ui.clicar('Por peça')
+  ui.preencher('Minutos do modelo 1', 15)
+  await ui.importar('Importar vários 3MF', [await arquivo3mf('Conjunto', [300, 600])])
+  assert.match(ui.texto(), /Já existe um modelo/)
+  assert.doesNotMatch(ui.texto(), /Modelo 2/)
+  assert.equal(ui.campo('Minutos do modelo 1').props.value, 15)
+})
+
+test('miniaturas do kit acompanham o modelo, com prévia da placa, capa e importação só de imagem', async t => {
+  const [vermelha, azul] = await simularImagens(t)
   const ui = montar({ ...pedido([]), modo_calculo: 'Tradicional' })
   ui.campoRotulado('Vender como kit').props.onChange({ target: { checked: true } })
   ui.render()
@@ -438,6 +508,119 @@ test('3MF da mesa substitui totais uma única vez, exige resolver cores e não a
   assert.equal(dados.plates.length, 0)
 })
 
+test('tradicional importa todas as placas uma vez, exibe prévias e permite corrigir o tempo e os gramas', async t => {
+  const [a, b] = await simularImagens(t)
+  const ui = montar()
+  const arquivo = await arquivo3mf('Pote_e_tampa', [1478, 2321], '#FFFFFF', { 'plate_1.png': a.png, 'plate_2.png': b.png })
+  await ui.importar('Importar 3MF', [arquivo])
+  assert.equal(ui.campoRotulado('Nome da peça / Projeto').props.value, 'Pote e tampa')
+  assert.ok(ui.botao('Ampliar imagem de Pote e tampa · Placa 1'))
+  assert.ok(ui.botao('Ampliar imagem de Pote e tampa · Placa 2'))
+  assert.equal(ui.campoRotulado('Tempo de Impressão (Horas)').props.value, 63 / 60)
+  assert.equal(ui.campo('Gramas 1 do pedido').props.value, 2.5)
+  assert.equal(ui.campo('Gramas 2 do pedido').props.value, 0.68)
+  ui.preencher('Gramas 1 do pedido', 3.275)
+  ui.campoRotulado('Tempo de Impressão (Horas)').props.onChange({ target: { value: '1.5' } })
+  ui.render()
+  await ui.importar('Importar 3MF', [arquivo, new File(['erro'], 'ruim.3mf')])
+  assert.match(ui.texto(), /Arquivo 3MF inválido/)
+  await ui.enviar()
+  const salvo = ui.gravacoes[0]
+  assert.equal(salvo.modo_calculo, 'Tradicional')
+  assert.equal(salvo.tempo_impressao_horas, 1.5)
+  assert.equal(salvo.composicao_kit, null)
+  assert.deepEqual(Array.from(salvo.materials, m => m.peso_gasto_gramas), [3.275, 0.68])
+})
+
+test('primeira conversão para plates separa as placas originais ou preserva os totais editados', async () => {
+  const arquivo = await arquivo3mf('Pote', [120, 180])
+  for (const editar of [false, true]) {
+    const ui = montar()
+    await ui.importar('Importar 3MF', [arquivo])
+    if (editar) ui.preencher('Gramas 1 do pedido', 4)
+    await ui.clicar('Cálculo por plates')
+    if (!editar) assert.equal(ui.campo('Nome da plate 2').props.value, 'Pote · Placa 2')
+    await ui.enviar()
+    const salvo = ui.gravacoes[0]
+    assert.equal(salvo.plates.length, editar ? 1 : 2)
+    assert.equal(salvo.materials[0].peso_gasto_gramas, editar ? 4 : 2.5)
+    assert.equal(salvo.tempo_impressao_horas, 5 / 60)
+  }
+})
+
+test('tradicional preserva o nome e exige resolver as cores importadas em aberto', async () => {
+  const ui = montar({ ...pedido([]), modo_calculo: 'Tradicional', quantidade: 4 })
+  await ui.importar('Importar 3MF', [await arquivo3mf('Novo', [600], '#FF0000'), await arquivo3mf('Extra', [300], '#FF0000')])
+  assert.equal(ui.campoRotulado('Nome da peça / Projeto').props.value, 'Projeto teste')
+  assert.equal(ui.campoRotulado('Tempo de Impressão (Horas)').props.value, 0.25)
+  assert.equal(ui.campo('Gramas 1 do pedido').props.value, 2.5)
+  await ui.enviar()
+  assert.match(ui.texto(), /Escolha o filamento/)
+  assert.equal(ui.gravacoes.length, 0)
+  ui.preencher('Filamento 1 do pedido', 1)
+  await ui.importar('Importar 3MF', [await projetoSemFatiar('Outro')])
+  assert.match(ui.texto(), /totais foram preservados/)
+  await ui.enviar()
+  assert.equal(ui.gravacoes[0].tempo_impressao_horas, 0.25)
+  assert.equal(ui.gravacoes[0].quantidade, 4)
+})
+
+test('plates manuais importam por placa e permitem editar repetições, trocar uma placa e cancelar uma substituição', async () => {
+  const ui = montar()
+  await ui.clicar('Cálculo por plates')
+  await ui.importar('Importar 3MF das plates', [await arquivo3mf('Pote', [600, 1200])])
+  assert.equal(ui.campo('Nome da plate 1').props.value, 'Pote · Placa 1')
+  assert.equal(ui.campo('Nome da plate 2').props.value, 'Pote · Placa 2')
+  ui.campoRotulado('Repetições').props.onChange({ target: { value: '2' } })
+  ui.render()
+  ui.preencher('Gramas 1 da plate 1', 2.345)
+  await ui.importar('Importar 3MF da plate 2', [await arquivo3mf('Pote', [300, 1800])])
+  ui.confirmar(false)
+  await ui.importar('Importar 3MF das plates', [await arquivo3mf('Outra', [120])])
+  assert.equal(ui.confirmacoes.length, 1)
+  await ui.enviar()
+  const salvo = ui.gravacoes[0]
+  assert.equal(salvo.tempo_impressao_horas, 50 / 60)
+  assert.deepEqual(Array.from(salvo.plates, p => p.repeticoes), [2, 1])
+  assert.equal(salvo.plates[0].filamentos[0].gramas_por_execucao, 2.345)
+})
+
+test('plates automáticas permitem importar e corrigir a parcial com os mesmos filamentos', async () => {
+  const ui = montar()
+  await ui.clicar('Cálculo por plates')
+  await ui.clicar('Automático por quantidade')
+  await ui.importar('Importar 3MF das plates', [await arquivo3mf('Caixa', [1200])])
+  ui.campoRotulado('Kits comerciais atendidos').props.onChange({ target: { value: '2' } })
+  ui.render()
+  await ui.importar('Importar 3MF da parcial 1', [await arquivo3mf('Incompatível', [661], '#ff0000')])
+  assert.match(ui.texto(), /mesmos filamentos/)
+  await ui.importar('Importar 3MF da parcial 1', [await arquivo3mf('Parcial', [661])])
+  assert.equal(ui.campoRotulado('Tempo real da parcial').props.value, 661 / 60)
+  ui.campoRotulado('Gramas reais da parcial').props.onChange({ target: { value: '0.75' } })
+  ui.render()
+  await ui.enviar()
+  assert.equal(ui.gravacoes[0].plates_dimensionamento, 'Automatico')
+  assert.equal(ui.gravacoes[0].plates[0].parcial_tempo_segundos, 661)
+  assert.equal(ui.gravacoes[0].materials[0].peso_gasto_gramas, 0.75)
+})
+
+test('kit com plates pode importar modelos sem alterar a produção e usar preço fechado', async t => {
+  const [a, b] = await simularImagens(t)
+  const ui = montar()
+  ui.campoRotulado('Vender como kit').props.onChange({ target: { checked: true } })
+  ui.render()
+  await ui.clicar('Preço fechado')
+  await ui.clicar('Cálculo por plates')
+  const conjunto = await arquivo3mf('Kit', [600, 900], '#FFFFFF', { 'plate_1.png': a.png, 'plate_2.png': b.png })
+  await ui.importar('Importar vários 3MF', [conjunto])
+  assert.equal(ui.campoRotulado('Modelo 2').props.value, 'Kit · Placa 2')
+  assert.equal(ui.campoRotulado('Minutos / plate cheia').props.value, '')
+  await ui.importar('Importar 3MF das plates', [conjunto])
+  await ui.enviar()
+  assert.equal(ui.gravacoes[0].composicao_kit.length, 2)
+  assert.equal(ui.gravacoes[0].tempo_impressao_horas, 25 / 60)
+})
+
 test('formulário vazio alterna plates e tradicional sem exigir preenchimento nem confirmar revisão', async () => {
   const ui = montar()
   await ui.clicar('Cálculo por plates')
@@ -499,8 +682,13 @@ test('atendimento com saldo continua selecionando o produto sem gravar ao altern
   const ui = montar(null, [{ produto_id: 1, produto_versao_id: 2, nome: 'Mini Jesus', versao: 1,
     disponivel: 24, custo_unitario_referencia: 2, preco_base_unitario: 6 }])
   await ui.clicar('Atender com estoque')
+  await ui.importar('Importar 3MF para referência', [await arquivo3mf('Referência', [900, 300])])
+  assert.match(ui.texto(), /Referência · Placa 2/)
   assert.equal(ui.campoRotulado('Produto acabado disponível').props.value, 2)
   assert.equal(ui.campoRotulado('Nome da peça / Projeto').props.value, 'Mini Jesus')
   assert.doesNotMatch(ui.texto(), /Nenhum produto acabado com saldo disponível/)
   assert.equal(ui.gravacoes.length, 0)
+  await ui.enviar()
+  assert.equal(ui.gravacoes[0].tempo_impressao_horas, 0)
+  assert.equal(ui.gravacoes[0].materials.length, 0)
 })

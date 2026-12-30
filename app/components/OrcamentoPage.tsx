@@ -3,6 +3,7 @@
 import { useMemo, useState, useTransition } from 'react'
 import { ImagePlus, X } from 'lucide-react'
 import { MiniaturaKit } from './MiniaturaKit'
+import type { ModeloFatiado } from '@/lib/arquivos-fatiados.mjs'
 import { Plus, Trash2, CheckCircle2, ChevronRight, Copy, Zap, Box, Boxes, Layers3, ReceiptText, Truck, Calculator, Printer as PrinterOption } from 'lucide-react'
 import { atualizarOrcamento, criarPedido, type PedidoParaDuplicar, type PlateInput, type ReferenciaPreco } from '@/app/actions/pedidos'
 import { useRouter } from 'next/navigation'
@@ -43,15 +44,43 @@ import {
 } from '@/lib/orcamento-formulario.mjs'
 
 type LinhaKit = { id: string; nome: string; quantidade: number | ''; preco: number | ''; ficha: FichaPeca; miniatura?: string | null }
+type MaterialPedido = { id: string; filamentoId: string; pesoGasto: number | ''; origem?: string; hex?: string }
 
 function novaLinhaKit(nome = ''): LinhaKit {
   const id = gerarIdentificadorOperacao('peca')
   return { id, nome, quantidade: 1, preco: '', ficha: fichaInicial(id) }
 }
 
+function inserirModelo(linhas: LinhaKit[], destino: string, nome: string, ficha: FichaPeca | null, miniatura: string | null) {
+  const lote = destino === 'lote'
+  const semFicha = (linha: LinhaKit) => !linha.ficha.minutos &&
+    linha.ficha.cores.every(cor => !cor.filamento && !cor.gramas)
+  const chave = normalizarChaveTexto(nome)
+  let posicao = lote
+    ? linhas.findIndex(linha => (!ficha || semFicha(linha)) && normalizarChaveTexto(linha.nome) === chave)
+    : linhas.findIndex(linha => linha.id === destino)
+  if (lote && posicao < 0) {
+    if (linhas.some(linha => normalizarChaveTexto(linha.nome) === chave)) {
+      throw new Error('Já existe um modelo com esse nome e dados de impressão. Use o botão do modelo para substituí-los.')
+    }
+    posicao = linhas.findIndex(linha => semFicha(linha) && !linha.miniatura && !linha.nome.trim() && linha.preco === '' && linha.quantidade === 1)
+  }
+  if (posicao < 0) {
+    if (!lote) throw new Error('Modelo não encontrado.')
+    if (linhas.length >= 100) throw new Error('O kit aceita até 100 modelos. Nenhuma placa deste arquivo foi adicionada.')
+    posicao = linhas.push(novaLinhaKit(nome)) - 1
+  }
+  const anterior = linhas[posicao]
+  linhas[posicao] = {
+    ...anterior, nome: anterior.nome.trim() || nome, ficha: ficha ?? anterior.ficha,
+    miniatura: lote ? anterior.miniatura ?? miniatura : miniatura ?? anterior.miniatura,
+  }
+}
+
 type PlateFormulario = {
   id: string
   nome: string
+  modelo?: ModeloFatiado
   quantidadePecas: number | ''
   repeticoes: number | ''
   tempoMinutos: number | ''
@@ -63,6 +92,8 @@ type PlateFormulario = {
     filamentoId: string
     gramasPorExecucao: number | ''
     gramasParcial: number | ''
+    origem?: string
+    hex?: string
   }>
 }
 
@@ -116,6 +147,21 @@ function formatarDuracao(segundos: number) {
   const minutos = Math.floor((total % 3600) / 60)
   const resto = total % 60
   return `${horas}h ${minutos}min${resto ? ` ${resto}s` : ''}`
+}
+
+function ResumoFatiado({ modelo }: { modelo: ModeloFatiado }) {
+  const gramas = modelo.cores.reduce((s, c) => s + c.gramas, 0)
+  return (
+    <div className="flex min-w-0 items-center gap-3 text-xs">
+      {modelo.miniatura && <MiniaturaKit src={modelo.miniatura} nome={modelo.nome} />}
+      <div className="min-w-0 break-words">
+        <strong>{modelo.nome}</strong>
+        <p className="mt-1 text-muted-foreground">
+          {modelo.segundos ? `${formatarDuracao(modelo.segundos)} · ${gramas.toLocaleString('pt-BR')} g no fatiador` : 'Sem dados de fatiamento'}
+        </p>
+      </div>
+    </div>
+  )
 }
 
 export function OrcamentoPage({ 
@@ -206,7 +252,7 @@ export function OrcamentoPage({
   )
   
   // Arrays
-  const [materiais, setMateriais] = useState<{ id: string; filamentoId: string; pesoGasto: number | ''; origem?: string; hex?: string }[]>(
+  const [materiais, setMateriais] = useState<MaterialPedido[]>(
     pedidoInicial?.materiais.map((item, index) => ({ id: `duplicado-filamento-${index}`, filamentoId: String(item.filamento_id), pesoGasto: item.peso_gasto_gramas })) ?? [],
   )
   const [plates, setPlates] = useState<PlateFormulario[]>(
@@ -260,15 +306,117 @@ export function OrcamentoPage({
   const [avisoDimensionamento, setAvisoDimensionamento] = useState('')
   const [trocaManualPendente, setTrocaManualPendente] = useState(false)
   const [leitura, setLeitura] = useState<LeituraKit>({ destino: '', progresso: '', erros: [] })
-  const [arquivoMesa, setArquivoMesa] = useState('')
+  const [importacao, setImportacao] = useState<{
+    modelos: ModeloFatiado[]; horas?: number; materiais?: MaterialPedido[]
+  } | null>(null)
+  const [referencias, setReferencias] = useState<ModeloFatiado[]>([])
+  const [separarPlacas, setSepararPlacas] = useState(true)
+
+  function preencherPlate(modelo: ModeloFatiado, atual = criarPlateBase()): PlateFormulario {
+    if (modelo.cores.length > 16) throw new Error('Cada plate aceita até 16 filamentos.')
+    return {
+      ...atual, modelo, nome: modelo.nome, tempoMinutos: modelo.minutos ?? '',
+      parcialQuantidadeComercial: null, tempoParcialSegundos: '',
+      filamentos: modelo.cores.length ? modelo.cores.map(cor => ({
+        id: gerarIdentificadorOperacao('plate-filamento'), filamentoId: cor.filamento,
+        gramasPorExecucao: cor.gramas, gramasParcial: '', origem: cor.origem, hex: cor.hex,
+      })) : atual.filamentos,
+    }
+  }
+
+  async function importarProducao(arquivos: File[], destino: string) {
+    if (leitura.progresso || isPending || !arquivos.length) return
+    const individual = destino.startsWith('plate-') || destino.startsWith('parcial-')
+    const referencia = destino === 'referencia'
+    setErrorMsg('')
+    setLeitura({ destino, progresso: 'Abrindo leitor…', erros: [] })
+    try {
+      if (arquivos.length > (individual ? 1 : 30)) throw new Error(individual ? 'Escolha um único arquivo.' : 'Escolha até 30 arquivos.')
+      const { lerModelosKit, totaisFatiados } = await import('@/lib/arquivos-fatiados.mjs')
+      const modelos: ModeloFatiado[] = []
+      for (const [i, arquivo] of arquivos.entries()) {
+        setLeitura({ destino, progresso: `Lendo ${i + 1} de ${arquivos.length} · ${arquivo.name}`, erros: [] })
+        modelos.push(...await lerModelosKit(arquivo, filamentos, 'placas'))
+        if (modelos.length > 100) throw new Error('Selecione até 100 placas por vez.')
+      }
+      const totais = totaisFatiados(modelos)
+      const primeira = modelos[0]
+      let aviso: string | undefined
+      if (referencia) {
+        setReferencias(modelos)
+      } else if (individual) {
+        const plate = plates.find(p => destino === 'plate-' + p.id || destino === 'parcial-' + p.id)
+        if (!plate) throw new Error('Plate não encontrada.')
+        const numero = plate.modelo?.placa ?? Number(plate.nome.match(/ · Placa (\d+)$/)?.[1])
+        const modelo = modelos.length === 1 ? primeira : modelos.find(m => m.placa === numero)
+        if (!modelo) throw new Error('Use um arquivo com uma placa ou importe todas em “Importar 3MF das plates”.')
+        if (!modelo.segundos) throw new Error('Exporte a placa fatiada com tempo e consumo.')
+        if (destino.startsWith('parcial-')) {
+          const restante = quantidade % Number(plate.capacidadeComercial)
+          const pesos = new Map(modelo.cores.map(c => [c.filamento, c.gramas]))
+          if (!restante || pesos.has('') || pesos.size !== plate.filamentos.length ||
+              plate.filamentos.some(m => !pesos.has(m.filamentoId))) {
+            throw new Error('Confira os filamentos da plate cheia. A parcial precisa usar os mesmos filamentos. Você também pode informar os valores à mão.')
+          }
+          atualizarPlateFormulario(plate.id, {
+            parcialQuantidadeComercial: restante, tempoParcialSegundos: Math.round(modelo.segundos),
+            filamentos: plate.filamentos.map(m => ({ ...m, gramasParcial: pesos.get(m.filamentoId)! })),
+          })
+        } else {
+          const nova = preencherPlate(modelo, plate)
+          const nome = plate.nome.trim()
+          atualizarPlateFormulario(plate.id, { ...nova, nome: nome && nome !== 'Plate 1' ? nome : nova.nome }, true)
+        }
+      } else if (destino === 'plates') {
+        const novas = modelos.map(m => preencherPlate(m))
+        const preenchidas = plates.length > 1 || plates.some(p => p.modelo || p.tempoMinutos !== '' || p.filamentos.some(f => f.filamentoId || f.gramasPorExecucao !== '') ||
+          p.quantidadePecas !== quantidade * (kit.quantidade || 1) ||
+          p.repeticoes !== 1 || p.capacidadeComercial !== quantidade || (p.nome && p.nome !== (nomeDaPeca || 'Plate 1')))
+        if (preenchidas && !window.confirm('Substituir as plates preenchidas pelas do arquivo? Confira as capacidades e repetições após importar.')) {
+          setLeitura({ destino, progresso: '', erros: [] })
+          return
+        }
+        setPlates(novas)
+        setQuantidadePlatesRevisada(quantidade)
+        setAvisoDimensionamento('')
+        if (!totais) aviso = 'Complete manualmente os tempos e consumos ausentes.'
+      } else if (totais) {
+        if (totais.cores.some(c => c.gramas > 100000)) throw new Error('Consumo acima de 100.000 g por filamento.')
+        const horas = totais.minutos / 60
+        const novosMateriais = totais.cores.map(cor => ({
+          id: gerarIdentificadorOperacao('material'), filamentoId: cor.filamento, pesoGasto: cor.gramas, origem: cor.origem, hex: cor.hex,
+        }))
+        setTempoHoras(horas)
+        setMateriais(novosMateriais)
+        setImportacao({ modelos, horas, materiais: novosMateriais })
+      } else {
+        if (destino === 'mesa') throw new Error('Para preencher o tempo e o consumo, exporte o 3MF fatiado da mesa.')
+        setImportacao({ modelos })
+        aviso = 'Há arquivos sem fatiamento completo. Os totais foram preservados. Preencha à mão ou importe todos os arquivos fatiados.'
+      }
+      if (!individual && !referencia) {
+        if (!nomeDaPeca.trim() && arquivos.length === 1) setNomeDaPeca(primeira.projeto)
+        if (kitEncomenda && linhasKit.length === 1 && !linhasKit[0].nome.trim() && !linhasKit[0].miniatura &&
+            !linhasKit[0].ficha.minutos && linhasKit[0].ficha.cores.every(cor => !cor.filamento && !cor.gramas) &&
+            linhasKit[0].preco === '' && linhasKit[0].quantidade === 1) {
+          setLinhasKit(modelos.map(m => ({ ...novaLinhaKit(m.nome), miniatura: m.miniatura })))
+        }
+      }
+      const resumo = individual ? 'Dados importados.' : `${arquivos.length} ${arquivos.length === 1 ? 'arquivo' : 'arquivos'} · ${modelos.length} ${modelos.length === 1 ? 'placa' : 'placas'}` +
+        (totais ? ` · ${formatarDuracao(totais.segundos)} no fatiador` : '')
+      setLeitura({ destino, progresso: '', erros: [], resumo, aviso })
+    } catch (erro) {
+      setLeitura({ destino, progresso: '', erros: [erro instanceof Error ? erro.message : 'Não foi possível ler o arquivo.'] })
+    }
+  }
 
   async function importarFatiados(arquivos: File[], destino: string) {
     if (leitura.progresso || isPending || !arquivos.length) return
     const lote = destino === 'lote'
-    const mesa = destino === 'mesa'
-    const soModelos = lote && juntos
+    const soModelos = lote && !porModelo
     const erros: string[] = []
     let importados = 0
+    let modelos = 0
     let pendentes = 0
     let semConsumo = 0
     let imagens = 0
@@ -279,71 +427,63 @@ export function OrcamentoPage({
     setErrorMsg('')
     setLeitura({ destino, progresso: 'Abrindo leitor…', erros: [] })
     try {
-      const { lerImpressaoKit, lerMiniaturaKit } = await import('@/lib/arquivos-fatiados.mjs')
-      const linhas = [...linhasKit]
-      const semFicha = (linha: LinhaKit) => !linha.ficha.minutos &&
-        linha.ficha.cores.every(cor => !cor.filamento && !cor.gramas)
+      const { lerModelosKit, lerMiniaturaKit } = await import('@/lib/arquivos-fatiados.mjs')
+      let linhas = [...linhasKit]
       for (const [indice, arquivo] of arquivos.entries()) {
         setLeitura({ destino, progresso: `Lendo ${indice + 1} de ${arquivos.length} · ${arquivo.name}`, erros: [] })
         try {
+          const idAlvo = destino.replace(/^imagem-/, '')
+          const alvo = linhas.find(linha => linha.id === idAlvo)
+          const placaAlvo = alvo?.ficha.placa ?? (Number(alvo?.nome.match(/ · Placa (\d+)$/)?.[1]) || 0)
           if (destino.startsWith('imagem-')) {
-            const miniatura = await lerMiniaturaKit(arquivo)
+            const miniatura = await lerMiniaturaKit(arquivo, placaAlvo)
             if (!miniatura) throw new Error('Este 3MF não tem uma prévia de placa ou capa disponível.')
-            alterarLinhaKit(destino.slice('imagem-'.length), { miniatura })
+            alterarLinhaKit(idAlvo, { miniatura })
             return
           }
-          const dados = await lerImpressaoKit(arquivo, filamentos, mesa ? 'mesa' : soModelos ? 'modelo' : 'peca')
-          if (!mesa && dados.cores.length > 16) throw new Error('Cada modelo aceita até 16 filamentos.')
-          const origem = dados.segundos ? `${arquivo.name} · ${formatarDuracao(dados.segundos)} no fatiador` : ''
-          const cores = dados.cores.map(cor => ({ ...cor, id: gerarIdentificadorOperacao('cor') }))
-          if (mesa) {
-            if (dados.minutos === null) throw new Error('Informe o tempo e o consumo da mesa.')
-            setTempoHoras(dados.minutos / 60)
-            setMateriais(cores.map(cor => ({
-              id: cor.id, filamentoId: cor.filamento, pesoGasto: cor.gramas, origem: cor.origem, hex: cor.hex,
-            })))
-            setArquivoMesa(origem)
-            continue
-          }
-          const ficha = dados.minutos === null ? null : { minutos: dados.minutos, cores, arquivo: origem }
-          // No lote, preserve modelos já preenchidos. Nunca associe arquivos apenas pela ordem.
-          const chave = normalizarChaveTexto(dados.nome)
-          let posicao = lote
-            ? linhas.findIndex(linha => (!ficha || semFicha(linha)) && normalizarChaveTexto(linha.nome) === chave)
-            : linhas.findIndex(linha => linha.id === destino)
-          if (lote && posicao < 0) {
-            if (linhas.some(linha => normalizarChaveTexto(linha.nome) === chave)) {
-              throw new Error('Já existe um modelo com esse nome e dados de impressão. Use o botão do modelo para substituí-los.')
+          const separar = lote ? separarPlacas : !!placaAlvo
+          const modo = soModelos ? (separar ? 'modelosPorPlaca' : 'modelo') : separar ? 'placas' : 'peca'
+          const resultados = await lerModelosKit(arquivo, filamentos, modo)
+          const fichas = placaAlvo && resultados.length > 1 ? resultados.filter(p => p.placa === placaAlvo) : resultados
+          if (!fichas.length) throw new Error(`Placa ${placaAlvo} ausente no arquivo.`)
+          // Só efetiva o arquivo inteiro se todas as placas couberem e não houver duplicatas.
+          const novas = [...linhas]
+          if (lote && fichas.length > 1) {
+            const chave = normalizarChaveTexto(fichas[0].projeto)
+            const agrupado = novas.findIndex(linha => normalizarChaveTexto(linha.nome) === chave)
+            if (agrupado >= 0) {
+              const anterior = novas[agrupado]
+              if (!window.confirm(`Substituir “${anterior.nome}” por ${fichas.length} placas? A quantidade, o preço e os filamentos dessa linha serão recalculados.`)) continue
+              novas[agrupado] = novaLinhaKit()
             }
-            posicao = linhas.findIndex(linha => semFicha(linha) && !linha.miniatura && !linha.nome.trim() && linha.preco === '' && linha.quantidade === 1)
           }
-          if (posicao < 0) {
-            if (!lote) throw new Error('Modelo não encontrado.')
-            if (linhas.length >= 100) throw new Error('O kit já atingiu 100 modelos.')
-            posicao = linhas.push(novaLinhaKit(dados.nome)) - 1
+          for (const dados of fichas) {
+            if (dados.cores.length > 16) throw new Error('Cada modelo aceita até 16 filamentos.')
+            const cores = dados.cores.map(cor => ({ ...cor, id: gerarIdentificadorOperacao('cor') }))
+            const placa = dados.placa ? ` · Placa ${dados.placa}` : ''
+            const origem = dados.segundos ? `${arquivo.name}${placa} · ${formatarDuracao(dados.segundos)} no fatiador` : ''
+            const ficha = dados.minutos === null ? null : { minutos: dados.minutos, cores, arquivo: origem, placa: dados.placa }
+            inserirModelo(novas, destino, dados.nome, ficha, dados.miniatura)
           }
-          const anterior = linhas[posicao]
-          linhas[posicao] = {
-            ...anterior, nome: anterior.nome.trim() || dados.nome, ficha: ficha ?? anterior.ficha,
-            miniatura: lote ? anterior.miniatura ?? dados.miniatura : dados.miniatura ?? anterior.miniatura,
-          }
-          if (dados.miniatura) imagens++
-          if (!ficha) semConsumo++
+          linhas = novas
+          modelos += fichas.length
+          imagens += fichas.filter(f => f.miniatura).length
+          semConsumo += fichas.filter(f => f.minutos === null).length
+          pendentes += fichas.flatMap(f => f.cores).filter(cor => !cor.filamento).length
           importados++
-          pendentes += cores.filter(cor => !cor.filamento).length
         } catch (erro) {
           erros.push(`${arquivo.name} — ${erro instanceof Error ? erro.message : 'Não foi possível ler o arquivo.'}`)
         }
       }
-      if (!mesa) setLinhasKit(linhas)
+      setLinhasKit(linhas)
     } catch {
       erros.push('Não foi possível abrir o leitor. Recarregue a página e tente novamente.')
     } finally {
       let resumo
       if (lote && importados) {
-        resumo = `Arquivos importados: ${importados} de ${arquivos.length}. Com prévia: ${imagens}.`
+        resumo = `Arquivos importados: ${importados} de ${arquivos.length}. Modelos: ${modelos}. Com prévia: ${imagens}.`
         if (soModelos) resumo += ' Os totais da mesa foram preservados.'
-        else if (importados > semConsumo) resumo += pendentes ? ' Escolha os filamentos em aberto.' : ' Confira as cores sugeridas.'
+        else if (modelos > semConsumo) resumo += pendentes ? ' Escolha os filamentos em aberto.' : ' Confira as cores sugeridas.'
       }
       const aviso = semConsumo && !soModelos
         ? `Sem dados completos de impressão: ${semConsumo}. Preencha o tempo e o consumo que faltam ou importe o 3MF fatiado. Para uma única mesa, use “Todos juntos”.`
@@ -375,7 +515,13 @@ export function OrcamentoPage({
       quantidadeRevisada: quantidadePlatesRevisada,
     })
     if (!transicao.alterarModo) return
-    if (transicao.inicializarPlates) {
+    // Qualquer edição dos materiais cria outra lista. Só reutilize as placas
+    // originais se a conversão preservar os valores atuais do formulário.
+    if (transicao.inicializarPlates && importacao?.materiais === materiais && importacao.horas === tempoHoras &&
+        importacao.modelos.every(m => m.cores.length <= 16) &&
+        importacao.modelos.reduce((s, m) => s + Number(m.minutos), 0) === Math.round(Number(tempoHoras) * 60)) {
+      setPlates(importacao.modelos.map(m => preencherPlate(m)))
+    } else if (transicao.inicializarPlates) {
       setPlates([{
         ...criarPlateBase(),
         nome: nomeDaPeca || 'Plate 1',
@@ -551,6 +697,7 @@ export function OrcamentoPage({
         materiais,
       })
       setTempoHoras(conversao.tempoHoras)
+      if (conversao.sincronizou) setImportacao(null)
       setMateriais(conversao.materiais)
       setAssinaturaUltimaConversao(conversao.assinatura)
     }
@@ -700,6 +847,10 @@ export function OrcamentoPage({
     }
     if (juntos && (!th || !materiais.length || materiais.some(m => !m.filamentoId || Number(m.pesoGasto) <= 0))) {
       setErrorMsg('Informe o tempo total e o consumo em gramas de cada filamento da impressão conjunta.')
+      return
+    }
+    if (!atendimentoEstoque && !usarFichas && materiais.some(m => m.origem && (!m.filamentoId || Number(m.pesoGasto) <= 0))) {
+      setErrorMsg('Escolha o filamento e informe os gramas de cada cor importada ou remova a linha.')
       return
     }
     const erroParcialReal = dimensionamentoPlates === DIMENSIONAMENTO_PLATES_AUTOMATICO
@@ -967,6 +1118,13 @@ export function OrcamentoPage({
               </span>
             </label>
           )}
+          {atendimentoEstoque && (
+            <div className="mb-5 space-y-2 rounded-xl border border-dashed border-border p-3">
+              <SeletorFatiado destino="referencia" rotulo="Importar 3MF para referência" leitura={leitura} importar={importarProducao} />
+              <p className="text-xs text-muted-foreground">Confira as placas sem alterar o produto, o saldo ou o custo de fabricação.</p>
+              {referencias.map((modelo, i) => <ResumoFatiado key={i} modelo={modelo} />)}
+            </div>
+          )}
           {!atendimentoEstoque && !vendaKit && (
             <div className="ops-calculation-mode">
               <button
@@ -1096,16 +1254,20 @@ export function OrcamentoPage({
                             ? 'Em Materiais e produção, informe uma única vez os totais do fatiador para o pedido inteiro.'
                             : 'Informe os dados de cada placa em Materiais e produção.'}
                       </p>
-                      {(porModelo || juntos) && (
                         <div className="space-y-2 rounded-xl border border-dashed border-border p-3">
-                          <SeletorFatiado destino="lote" rotulo="Importar vários 3MF" leitura={leitura} importar={importarFatiados} soModelos={juntos} />
+                            <label className="flex items-center gap-2 text-sm">
+                              <input type="checkbox" checked={separarPlacas} disabled={!!leitura.progresso}
+                                onChange={e => setSepararPlacas(e.target.checked)} className="size-4 accent-accent" />
+                              Uma linha por placa
+                            </label>
+                          <SeletorFatiado destino="lote" rotulo="Importar vários 3MF" leitura={leitura} importar={importarFatiados} soModelos={!porModelo} />
                           <p className="text-xs leading-5 text-muted-foreground">
-                            Selecione até 30 arquivos, um por modelo. O nome e a prévia disponível vêm do 3MF.{' '}
-                            {juntos ? 'Para preencher tempo e consumo, importe a mesa fatiada em Materiais e produção.'
-                              : 'Para trazer tempo e gramas, exporte o 3MF fatiado com uma unidade por arquivo. Todas as placas são somadas.'}
+                            Selecione até 30 arquivos.{' '}
+                            {!porModelo ? 'Aqui entram os nomes e imagens. Para preencher tempo e consumo, importe os arquivos fatiados em Materiais e produção.'
+                              : separarPlacas ? 'Cada placa do 3MF fatiado vira um modelo com prévia, tempo e consumo próprios. A quantidade inicial é 1 por placa.'
+                              : 'Cada arquivo vira um modelo com a soma do tempo e do consumo de todas as placas.'}
                           </p>
                         </div>
-                      )}
                     </div>
                   )}
                   <p className="text-xs leading-5 text-muted-foreground">
@@ -1231,7 +1393,7 @@ export function OrcamentoPage({
                   <input
                     required
                     type="number"
-                    step="0.1"
+                    step="any"
                     min="0"
                     value={tempoHoras}
                     onChange={(e) => setTempoHoras(Number(e.target.value))}
@@ -1294,13 +1456,20 @@ export function OrcamentoPage({
               </div>
             </div>
             <div className="space-y-4">
+                <div className="space-y-2 rounded-xl border border-dashed border-border p-3">
+                  <SeletorFatiado destino={juntos ? 'mesa' : 'tradicional'} rotulo={juntos ? 'Importar 3MF da mesa' : 'Importar 3MF'} leitura={leitura}
+                    importar={importarProducao} />
+                  <p className="text-xs text-muted-foreground">
+                    Selecione até 30 arquivos fatiados do pedido inteiro. A soma das placas substitui o tempo e os filamentos. Você pode preencher ou ajustar os valores à mão.
+                  </p>
+                  {importacao && (
+                    <div className="grid max-h-64 gap-3 overflow-y-auto sm:grid-cols-2">
+                      {importacao.modelos.map((modelo, i) => <ResumoFatiado key={i} modelo={modelo} />)}
+                    </div>
+                  )}
+                </div>
               {juntos && (
                 <div className="space-y-2">
-                  <SeletorFatiado destino="mesa" rotulo="Importar 3MF da mesa" leitura={leitura}
-                    importar={importarFatiados} arquivo={arquivoMesa} />
-                  <p className="text-xs text-muted-foreground">
-                    Use um arquivo fatiado com o conjunto inteiro. A importação substitui o tempo e os filamentos pelos totais de todas as placas.
-                  </p>
                   <p className="text-xs font-medium text-secondary-foreground">Tempo total de impressão</p>
                   <TempoImpressao minutos={Math.round(Number(tempoHoras) * 60)} rotulo="do pedido"
                     alterar={minutos => setTempoHoras(minutos / 60)} />
@@ -1312,18 +1481,17 @@ export function OrcamentoPage({
                   className="flex flex-col gap-4 sm:flex-row sm:items-end"
                 >
                   <label className="flex-1 flex flex-col gap-2">
-                    {juntos && m.origem && <CorDoArquivo origem={m.origem} hex={m.hex} selecionado={!!m.filamentoId} />}
+                    {m.origem && <CorDoArquivo origem={m.origem} hex={m.hex} selecionado={!!m.filamentoId} />}
                     {idx === 0 && (
                       <span className="text-[11px] font-medium uppercase text-muted-foreground">
                         Filamento
                       </span>
                     )}
                     <select
+                      aria-label={`Filamento ${idx + 1} do pedido`}
                       value={m.filamentoId}
                       onChange={(e) => {
-                        const newM = [...materiais];
-                        newM[idx].filamentoId = e.target.value;
-                        setMateriais(newM);
+                        setMateriais(materiais.map(item => item.id === m.id ? { ...item, filamentoId: e.target.value } : item))
                       }}
                       className="h-11 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-accent/60 outline-none"
                     >
@@ -1345,13 +1513,12 @@ export function OrcamentoPage({
                     )}
                     <input
                       type="number"
-                      step={juntos ? "0.001" : "0.1"}
+                      aria-label={`Gramas ${idx + 1} do pedido`}
+                      step="0.001"
                       min="0"
                       value={m.pesoGasto}
                       onChange={(e) => {
-                        const newM = [...materiais];
-                        newM[idx].pesoGasto = Number(e.target.value);
-                        setMateriais(newM);
+                        setMateriais(materiais.map(item => item.id === m.id ? { ...item, pesoGasto: e.target.value === '' ? '' : Number(e.target.value) } : item))
                       }}
                       className="h-11 rounded-lg border border-border bg-background px-3 text-sm text-foreground focus:border-accent/60 outline-none"
                     />
@@ -1421,6 +1588,15 @@ export function OrcamentoPage({
               </button>
             </div>
 
+            <div className="mb-5 space-y-2 rounded-xl border border-dashed border-border p-3">
+              <SeletorFatiado destino="plates" rotulo="Importar 3MF das plates" leitura={leitura} importar={importarProducao} />
+              <p className="text-xs leading-5 text-muted-foreground">
+                Selecione até 30 arquivos. Cada placa vira uma referência editável. Confira as peças físicas e
+                {dimensionamentoPlates === DIMENSIONAMENTO_PLATES_MANUAL
+                  ? ' as repetições. Cada placa começa com uma execução.'
+                  : ' a capacidade comercial. Ela começa com a quantidade do pedido.'}
+              </p>
+            </div>
             {trocaManualPendente && (
               <div className="mb-5 rounded-xl border border-amber-400/30 bg-amber-400/[0.08] p-4 text-xs leading-5 text-warning">
                 <strong className="block text-sm">
@@ -1553,6 +1729,11 @@ export function OrcamentoPage({
                         </button>
                       </div>
                     </div>
+                    <div className="mb-4 flex flex-wrap items-center gap-3">
+                      {plate.modelo && <ResumoFatiado modelo={plate.modelo} />}
+                      <SeletorFatiado destino={'plate-' + plate.id} rotulo={`Importar 3MF da plate ${plateIndex + 1}`}
+                        leitura={leitura} importar={importarProducao} />
+                    </div>
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                       <label className="flex flex-col gap-2 sm:col-span-2">
                         <span className="flex min-h-7 items-end text-[11px] font-medium uppercase text-muted-foreground">
@@ -1560,6 +1741,7 @@ export function OrcamentoPage({
                         </span>
                         <input
                           value={plate.nome}
+                          aria-label={`Nome da plate ${plateIndex + 1}`}
                           onChange={(e) =>
                             atualizarPlate({ nome: e.target.value }, true)
                           }
@@ -1716,7 +1898,9 @@ export function OrcamentoPage({
                             <span className="text-[10px] uppercase text-muted-foreground">
                               Filamento {materialIndex + 1}
                             </span>
+                            {material.origem && <CorDoArquivo origem={material.origem} hex={material.hex} selecionado={!!material.filamentoId} />}
                             <select
+                              aria-label={`Filamento ${materialIndex + 1} da plate ${plateIndex + 1}`}
                               value={material.filamentoId}
                               onChange={(e) =>
                                 atualizarPlate(
@@ -1749,8 +1933,9 @@ export function OrcamentoPage({
                             </span>
                             <input
                               type="number"
-                              min="0.01"
-                              step="0.01"
+                              aria-label={`Gramas ${materialIndex + 1} da plate ${plateIndex + 1}`}
+                              min="0.001"
+                              step="0.001"
                               value={material.gramasPorExecucao}
                               onChange={(e) =>
                                 atualizarPlate(
@@ -1824,6 +2009,8 @@ export function OrcamentoPage({
                                 ? "Plate parcial com valores reais do fatiador"
                                 : "Plate parcial estimada proporcionalmente"}
                             </strong>
+                            <SeletorFatiado destino={'parcial-' + plate.id} rotulo={`Importar 3MF da parcial ${plateIndex + 1}`}
+                              leitura={leitura} importar={importarProducao} />
                             <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
                               {quantidadeParcial ?? "—"} kit(s)
                               {quantidadePecasParcial == null
@@ -1898,7 +2085,7 @@ export function OrcamentoPage({
                               <input
                                 type="number"
                                 min="0.01"
-                                step="0.01"
+                                step="any"
                                 value={
                                   plate.tempoParcialSegundos === ""
                                     ? ""
@@ -1927,8 +2114,8 @@ export function OrcamentoPage({
                                 </span>
                                 <input
                                   type="number"
-                                  min="0.01"
-                                  step="0.01"
+                                  min="0.001"
+                                  step="any"
                                   value={material.gramasParcial}
                                   onChange={(e) =>
                                     atualizarPlate({

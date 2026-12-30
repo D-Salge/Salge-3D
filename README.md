@@ -63,14 +63,17 @@ Para oito charms diferentes, use oito linhas de uma peça cada. Em **Tempo e fil
 
 Só a opção selecionada entra no cálculo e é salva. A ordem interna mostra os dados de produção. O portal e o PDF da cliente mostram apenas os dados comerciais. A lista de modelos não reserva produtos individuais do estoque.
 
-**Importação de 3MF no orçamento.** Em **Importar vários 3MF**, selecione até 30 arquivos, um por modelo. Mesmo sem fatiar, você pode importar os nomes e as miniaturas disponíveis. As cores configuradas no projeto não indicam o consumo em gramas.
+**Importação de 3MF no orçamento.** Você pode preencher os campos à mão, importar até 30 arquivos de uma vez ou ajustar os valores após a leitura. Para trazer tempo e gramas, use arquivos fatiados. Projetos sem fatiamento podem fornecer nomes e imagens.
 
-- **Por peça** — para preencher o tempo e o consumo automaticamente, fatie uma unidade por arquivo no Bambu Studio e exporte o 3MF fatiado. Importe os arquivos com os mesmos nomes para completar as linhas sem dados de impressão. Se mudou o nome ou já preencheu a linha, use o botão de importação do próprio modelo. Também é possível preencher os campos à mão.
-- **Todos juntos** — importe os arquivos individuais para montar a lista de modelos. Em **Materiais e produção**, digite os totais ou use **Importar 3MF da mesa** com o arquivo fatiado do pedido inteiro.
+- **Cálculo tradicional** — use **Importar 3MF** em **Materiais e cores**. Selecione os arquivos da produção completa. Confira cada placa e ajuste os totais de tempo e filamento. A quantidade comercial atual não multiplica esses valores na importação. Ao abrir **Cálculo por plates** pela primeira vez, o ERP separa as placas se os totais ainda estiverem intactos.
+- **Por peça** — com **Uma linha por placa** marcada, cada placa de um 3MF fatiado entra como um modelo com quantidade 1, imagem, duração e consumo próprios. O consumo inclui todos os objetos da placa. Mantenha a quantidade em 1 para contabilizar uma impressão da placa inteira. Desmarque a opção para somar as placas em um único modelo. Se já houver uma linha agrupada com o nome do arquivo, o ERP pede confirmação antes de substituí-la pelas placas.
+- **Todos juntos** — use **Importar 3MF da mesa** para preencher os totais do pedido inteiro. Se já montou a lista de modelos, ela é preservada. Para importar apenas os nomes e as imagens do kit, use **Importar vários 3MF** na lista de modelos.
+- **Cálculo por plates** — use **Importar 3MF das plates** para preencher as referências ou o botão de cada plate para atualizar apenas uma. Confira o número de peças físicas. O modo manual começa com uma repetição por placa. No automático, a capacidade comercial inicial é a quantidade do pedido. Para importar a parcial real, use uma placa fatiada com os mesmos filamentos da cheia.
+- **Atender com estoque** — use **Importar 3MF para referência** para consultar o arquivo sem alterar o produto selecionado ou contabilizar a impressão novamente.
 
-O leitor aceita 3MF fatiado de até 96 MB e G-code. Soma todas as placas de cada arquivo e arredonda a duração para o minuto mais próximo, com mínimo de um minuto. Confira os filamentos sugeridos e selecione os que ficaram em aberto.
+O leitor aceita 3MF fatiado de até 96 MB e G-code. Na separação por placa, mostra a duração original do fatiador e distribui o arredondamento em minutos entre as placas para preservar o total do arquivo, com mínimo de um minuto por linha. Confira os filamentos sugeridos e selecione os que ficaram em aberto.
 
-**Miniaturas dos modelos.** Ao importar um 3MF por peça, o ERP usa a prévia da primeira placa ou a capa disponível. Clique na imagem para ampliar. O ícone de imagem ao lado do nome permite extrair só a miniatura de um 3MF, inclusive sem fatiamento, sem alterar os demais dados. Em uma mesa com vários modelos, use esse ícone com o arquivo individual de cada um. O navegador lê o arquivo localmente. A miniatura fica salva apenas no pedido interno, separada dos dados comerciais.
+**Miniaturas dos modelos.** Na separação, cada linha usa a prévia do número de placa correspondente. No modo agrupado, o ERP usa a primeira placa ou a capa disponível. Clique na imagem para ampliar. O ícone de imagem ao lado do nome permite extrair só a miniatura de um 3MF, inclusive sem fatiamento, sem alterar os demais dados. O navegador lê o arquivo localmente. Apenas as miniaturas associadas aos modelos do kit ficam salvas no pedido interno. As demais prévias servem para conferência durante a edição.
 
 ## Instalação
 
