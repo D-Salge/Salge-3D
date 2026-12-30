@@ -4,7 +4,7 @@ import type { PlateInput } from '@/app/actions/pedidos'
 import { gerarIdentificadorOperacao } from '@/lib/identificador-operacao'
 
 type Cor = { id: string; filamento: string; gramas: number | ''; origem?: string; hex?: string }
-export type FichaPeca = { minutos: number; cores: Cor[]; arquivo?: string }
+export type FichaPeca = { minutos: number; cores: Cor[]; arquivo?: string; placa?: number | null }
 export type LeituraKit = { destino: string; progresso: string; erros: string[]; resumo?: string; aviso?: string }
 export type ImportacaoKit = {
   leitura: LeituraKit
@@ -19,7 +19,7 @@ export function SeletorFatiado({ destino, rotulo, leitura, importar, arquivo, so
     <div className="min-w-0 space-y-1 text-xs">
       <label className="relative inline-flex cursor-pointer items-center gap-1.5 overflow-hidden rounded-lg border border-border bg-background px-3 py-2 font-medium hover:border-accent focus-within:ring-2 focus-within:ring-accent">
         <FileUp size={15} /> {rotulo}
-        <input type="file" accept={soModelos ? '.3mf' : '.3mf,.gcode'} multiple={destino === 'lote'}
+        <input type="file" accept={soModelos ? '.3mf' : '.3mf,.gcode'} multiple={['lote', 'tradicional', 'plates', 'mesa', 'referencia'].includes(destino)}
           className="absolute inset-0 w-full cursor-pointer opacity-0" aria-label={rotulo}
           disabled={Boolean(leitura.progresso)}
           onChange={e => {

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import JSZip from 'jszip'
-import { lerFatiado, lerGcode, sugerirMaterial } from '../lib/arquivos-fatiados.mjs'
+import { lerFatiado, lerGcode, lerModelosKit, sugerirMaterial } from '../lib/arquivos-fatiados.mjs'
 import { lerCompra } from '../lib/leitura-filamentos.mjs'
 
 const exemplo = '; model printing time: 1h 1m; total estimated time: 1h 5m 4s\n' +
@@ -40,6 +40,14 @@ test('3MF aceita placas G-code e recusa projetos não fatiados ou incompletos', 
   assert.equal((await lerFatiado(await projeto(zip))).segundos, 3904)
   zip.file('Metadata/plate_2.gcode', ';TIME:3600')
   await assert.rejects(lerFatiado(await projeto(zip)), /Fatie/)
+})
+
+test('sem resumo, a separação usa os números dos G-codes em ordem numérica', async () => {
+  const zip = new JSZip().file('Metadata/plate_10.gcode', exemplo)
+    .file('Metadata/plate_2.gcode', ';TIME:420\n; filament used [g] = 3')
+  const modelos = await lerModelosKit(await projeto(zip), [])
+  assert.deepEqual(modelos.map(p => [p.placa, p.segundos, p.cores[0].gramas]), [[2, 420, 3], [10, 3904, 10.25]])
+  assert.ok(modelos.every(m => !m.miniatura))
 })
 
 test('sugestão respeita o polímero e deixa empates em aberto', () => {
